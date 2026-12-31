@@ -164,6 +164,7 @@
             max="1"
             step="0.01"
             :value="isMuted ? 0 : volume"
+            :style="{ '--vol-pct': `${Math.round((isMuted ? 0 : volume) * 100)}%` }"
             aria-label="音量"
             class="mini-volume-slider"
             @input="handleVolumeInput"
@@ -513,12 +514,19 @@ const closePlayer = () => {
 }
 
 .mini-volume-slider {
+  --vol-pct: 70%;
   width: 68px;
-  height: 4px;
+  height: 5px;
   appearance: none;
   -webkit-appearance: none;
   border-radius: 999px;
-  background: var(--color-border);
+  background: linear-gradient(
+    to right,
+    var(--color-primary) 0%,
+    var(--color-primary) var(--vol-pct),
+    color-mix(in srgb, var(--color-text-dim) 28%, transparent) var(--vol-pct),
+    color-mix(in srgb, var(--color-text-dim) 28%, transparent) 100%
+  );
   accent-color: var(--color-primary);
   cursor: pointer;
 

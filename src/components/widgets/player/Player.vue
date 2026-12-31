@@ -410,7 +410,8 @@
                 min="0"
                 max="1"
                 step="0.01"
-                :value="volume"
+                :value="isMuted ? 0 : volume"
+                :style="{ '--vol-pct': `${Math.round((isMuted ? 0 : volume) * 100)}%` }"
                 aria-label="音量"
                 @input="handleVolumeChange"
                 class="volume-slider"
@@ -939,7 +940,7 @@ const resourceStatusText = computed(() => {
     return '可离线学习'
   }
   if (mp3DownloadProgress.value.status === 'downloading') {
-    return `边播边缓存 ${mp3DownloadProgress.value.progress}%`
+    return `缓存中 ${mp3DownloadProgress.value.progress}%`
   }
   if (!isOnline.value) {
     return '离线，仅可用已缓存资源'
@@ -2186,7 +2187,7 @@ onUnmounted(() => {
     display: block;
     width: 5px;
     height: 5px;
-    margin-top: 4px;
+    margin: 4px auto 0;
     border-radius: 50%;
     background: var(--w-color-success);
   }
@@ -2258,6 +2259,7 @@ onUnmounted(() => {
   line-height: 1.6;
   color: var(--color-text-dim);
   font-variant-numeric: tabular-nums;
+  text-align: center;
   user-select: none;
 }
 
@@ -2505,11 +2507,18 @@ onUnmounted(() => {
 }
 
 .volume-slider {
+  --vol-pct: 70%;
   width: 100%;
-  height: 4px;
+  height: 5px;
   -webkit-appearance: none;
   appearance: none;
-  background: var(--color-border);
+  background: linear-gradient(
+    to right,
+    var(--color-primary) 0%,
+    var(--color-primary) var(--vol-pct),
+    color-mix(in srgb, var(--color-text-dim) 28%, transparent) var(--vol-pct),
+    color-mix(in srgb, var(--color-text-dim) 28%, transparent) 100%
+  );
   border-radius: 999px;
   cursor: pointer;
   accent-color: var(--color-primary);

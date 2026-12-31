@@ -395,11 +395,14 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
   }
 
   const updateTime = (): void => {
-    if (!audioContext.value || !isPlaying.value) return
+    if (!audioContext.value || !isPlaying.value || isBuffering.value) return
 
     const now = audioContext.value.currentTime
     const elapsed = (now - startTime) * playbackRate.value + offset
-    currentTime.value = Math.min(elapsed, duration.value)
+    const maxPlayable = isStreamComplete
+      ? duration.value
+      : Math.min(duration.value, bufferedUntilTime || duration.value)
+    currentTime.value = Math.min(elapsed, maxPlayable)
 
     updateCurrentLine(currentTime.value)
     checkSentenceEnd()
@@ -437,13 +440,15 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
     if (!isPlaying.value && !isBuffering.value) return
 
     const bufferAhead = bufferedUntilTime - currentTime.value
+    const lowWatermark = 0.6
+    const resumeWatermark = Math.min(config.bufferThreshold, 2.5)
 
-    if (bufferAhead < config.bufferThreshold && !isBuffering.value) {
+    if (bufferAhead < lowWatermark && !isBuffering.value) {
       isBuffering.value = true
       state.value = StreamingPlayerState.BUFFERING
       if (audioContext.value && isPlaying.value) {
         const elapsed = (audioContext.value.currentTime - startTime) * playbackRate.value + offset
-        offset = Math.min(elapsed, duration.value)
+        offset = Math.min(elapsed, bufferedUntilTime || elapsed)
         currentTime.value = offset
       }
       stopCurrentSource(false)
@@ -454,7 +459,7 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
       }
     }
 
-    if (bufferAhead >= config.bufferThreshold && isBuffering.value) {
+    if (bufferAhead >= resumeWatermark && isBuffering.value) {
       isBuffering.value = false
       if (state.value === StreamingPlayerState.BUFFERING) {
         state.value = StreamingPlayerState.PLAYING
@@ -465,7 +470,7 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
     if (bufferCheckTimer) {
       clearTimeout(bufferCheckTimer)
     }
-    bufferCheckTimer = setTimeout(() => scheduleNextBufferCheck(generation), 500)
+    bufferCheckTimer = setTimeout(() => scheduleNextBufferCheck(generation), 400)
   }
 
   const createSourceNode = (
@@ -564,8 +569,16 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
         if (newOffset < bufferedUntilTime) {
           schedulePlayFrom(newOffset)
         } else if (!isBuffering.value) {
+          offset = Math.min(newOffset, bufferedUntilTime || newOffset)
+          currentTime.value = offset
           isBuffering.value = true
+          isPlaying.value = false
           state.value = StreamingPlayerState.BUFFERING
+          if (animationId) {
+            cancelAnimationFrame(animationId)
+            animationId = null
+          }
+          scheduleNextBufferCheck(generation)
         }
       } else {
         const newOffset = startOffset + segmentDuration
@@ -705,9 +718,9 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
 
   const seek = (time: number): void => {
     const newTime = Math.min(Math.max(0, time), duration.value)
-    const wasPlaying = isPlaying.value
+    const wasPlaying = isPlaying.value || isBuffering.value
 
-    if (wasPlaying) {
+    if (isPlaying.value) {
       pause()
     }
 
@@ -715,7 +728,14 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
     currentTime.value = newTime
 
     if (wasPlaying) {
-      play(newTime)
+      if (!isStreamComplete && audioBuffer.value && newTime >= bufferedUntilTime - 0.1) {
+        isBuffering.value = true
+        isPlaying.value = false
+        state.value = StreamingPlayerState.BUFFERING
+        scheduleNextBufferCheck(playbackSession.next())
+      } else {
+        play(newTime)
+      }
     } else {
       stopCurrentSource()
     }
@@ -808,7 +828,6 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
       sentenceLoopCount = 0
     }
 
-    const wasPlaying = isPlaying.value
     playbackSession.next()
     stopCurrentSource(false)
     if (animationId) {
@@ -821,11 +840,16 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
     currentLineIndex.value = lineIndex
     isBuffering.value = false
 
-    if (wasPlaying) {
-      void play(line.time)
-    } else {
-      state.value = StreamingPlayerState.PAUSED
+    // 若目标句尚未缓冲到，则进入缓冲等待并在下载到达后自动续播
+    if (!isStreamComplete && audioBuffer.value && line.time >= bufferedUntilTime - 0.1) {
+      isBuffering.value = true
+      isPlaying.value = false
+      state.value = StreamingPlayerState.BUFFERING
+      scheduleNextBufferCheck(playbackSession.current)
+      return
     }
+
+    void play(line.time)
   }
 
   const fetchWithRetry = async (
