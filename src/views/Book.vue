@@ -167,7 +167,18 @@ watch(
 
 
 const booksContainerRef = ref<HTMLElement | null>(null)
+const revealedKeys = reactive<Record<string, boolean>>({})
 let revealObserver: IntersectionObserver | null = null
+
+const getCardKey = (version: string, fileName: string) => `${version}/${fileName}`
+const isCardRevealed = (version: string, fileName: string) => Boolean(revealedKeys[getCardKey(version, fileName)])
+
+const markCardRevealed = (el: HTMLElement) => {
+  const key = el.dataset.cardKey
+  if (key) {
+    revealedKeys[key] = true
+  }
+}
 
 const setupRevealObserver = async () => {
   await nextTick()
@@ -184,7 +195,7 @@ const setupRevealObserver = async () => {
     window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
   if (prefersReduced || typeof IntersectionObserver === 'undefined') {
-    cards.forEach(card => card.classList.add('is-revealed'))
+    cards.forEach(card => markCardRevealed(card))
     return
   }
 
@@ -198,7 +209,7 @@ const setupRevealObserver = async () => {
         const el = entry.target as HTMLElement
         const delayIdx = Math.min(batchIndex++, 5)
         el.style.setProperty('--reveal-delay', String(delayIdx))
-        el.classList.add('is-revealed')
+        markCardRevealed(el)
         revealObserver?.unobserve(el)
       }
 
@@ -208,13 +219,20 @@ const setupRevealObserver = async () => {
       }, 120)
     },
     {
-      rootMargin: '0px 0px -24px 0px',
-      threshold: 0.08
+      rootMargin: '120px 0px 120px 0px',
+      threshold: 0
     }
   )
 
+  const viewportBottom = window.innerHeight + 80
   cards.forEach(card => {
-    if (!card.classList.contains('is-revealed')) {
+    const key = card.dataset.cardKey
+    if (key && revealedKeys[key]) return
+
+    const rect = card.getBoundingClientRect()
+    if (rect.top < viewportBottom) {
+      markCardRevealed(card)
+    } else {
       revealObserver?.observe(card)
     }
   })
@@ -321,9 +339,13 @@ onUnmounted(() => {
             v-for="course in groupedLessons[folderName]"
             :key="course.fileName"
             type="button"
+            :data-card-key="getCardKey(course.version, course.fileName)"
             @click="goLesson(course.fileName, course.version)"
             class="lesson"
-            :class="{ 'is-current': isCurrentCourse(course.version, course.fileName) }"
+            :class="{
+              'is-current': isCurrentCourse(course.version, course.fileName),
+              'is-revealed': isCardRevealed(course.version, course.fileName)
+            }"
           >
             <div class="lesson-content">
               <div class="lesson-topline">
@@ -588,8 +610,6 @@ onUnmounted(() => {
         box-shadow 0.18s ease;
       overflow: hidden;
       cursor: pointer;
-      content-visibility: auto;
-      contain-intrinsic-size: auto 116px;
       opacity: 0;
       transform: translateY(18px) scale(0.97);
 

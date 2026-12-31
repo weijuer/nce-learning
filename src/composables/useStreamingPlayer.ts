@@ -939,8 +939,23 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
     }
   }
 
-  const streamAudio = async (url: string, fileName: string, signal?: AbortSignal): Promise<void> => {
+  const streamAudio = async (
+    url: string,
+    fileName: string,
+    signal?: AbortSignal,
+    onFirstPlayable?: () => void
+  ): Promise<void> => {
     await ensureContextRunning()
+    let hasTriggeredPlayable = false
+    const notifyFirstPlayable = () => {
+      if (hasTriggeredPlayable || signal?.aborted) return
+      hasTriggeredPlayable = true
+      audioReady.value = true
+      isLoading.value = false
+      if (onFirstPlayable) {
+        onFirstPlayable()
+      }
+    }
 
     try {
       const exists = await fileExists(fileName)
@@ -965,6 +980,7 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
           fileName,
           retryCount: 0
         }
+        notifyFirstPlayable()
         await updateCacheStats()
 
         return
@@ -982,7 +998,9 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
       retryCount: 0
     }
 
+    const firstDecodeThreshold = 96 * 1024
     const progressiveDecodeStep = 256 * 1024
+    const minStartPlaySeconds = Math.min(config.bufferThreshold, 3)
     let retries = config.maxRetries
     let lastError: Error | null = null
 
@@ -1030,7 +1048,8 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
             ? Math.round((totalDownloadedBytes / totalBytes) * 100)
             : Math.min(99, (totalDownloadedBytes / 1024 / 1024) * 10)
 
-          if (totalDownloadedBytes - lastDecodedBytes >= progressiveDecodeStep) {
+          const requiredStep = hasTriggeredPlayable ? progressiveDecodeStep : firstDecodeThreshold
+          if (totalDownloadedBytes - lastDecodedBytes >= requiredStep) {
             lastDecodedBytes = totalDownloadedBytes
             const totalBuffer = concatChunks(downloadBuffer, totalDownloadedBytes)
 
@@ -1038,18 +1057,18 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
               const decoded = await getContext().decodeAudioData(totalBuffer.buffer.slice(0))
               if (signal?.aborted) return
               audioBuffer.value = decoded
-              const ratio = totalDownloadedBytes / (totalBytes || totalDownloadedBytes)
-              bufferedUntilTime = decoded.duration * ratio
-              bufferProgress.value = ratio * 100
+              const ratio = totalBytes > 0 ? totalDownloadedBytes / totalBytes : 0
+              // decoded.duration 就是当前已下载片段的真实可播时长
+              bufferedUntilTime = decoded.duration
+              if (totalBytes > 0 && ratio > 0.02) {
+                duration.value = Math.max(decoded.duration, decoded.duration / ratio)
+                bufferProgress.value = Math.min(100, ratio * 100)
+              } else {
+                duration.value = Math.max(duration.value, decoded.duration)
+              }
 
-              if (!audioReady.value && bufferedUntilTime >= config.bufferThreshold) {
-                audioReady.value = true
-                state.value = StreamingPlayerState.IDLE
-                isLoading.value = false
-
-                if (config.autoplay) {
-                  play(0)
-                }
+              if (!hasTriggeredPlayable && bufferedUntilTime >= minStartPlaySeconds) {
+                notifyFirstPlayable()
               }
             } catch (e) {
               console.warn('[useStreamingPlayer] decodeAudioData failed:', e)
@@ -1070,6 +1089,7 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
           audioBuffer.value = decoded
           duration.value = decoded.duration
           bufferedUntilTime = decoded.duration
+          notifyFirstPlayable()
         } catch (e) {
           console.warn('[useStreamingPlayer] Final decodeAudioData failed:', e)
         }
@@ -1164,6 +1184,26 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
       currentLessonName = name
       currentVersion = version
 
+      // 先行更新课程元信息，让播放器界面立刻渲染出来
+      currentLesson.value = {
+        name,
+        version,
+        title: name,
+        albumName: version,
+        duration: 0
+      }
+
+      const currentBookLessons = getBookLessons(version)
+      const currentIndex = currentBookLessons.findIndex(lesson => lesson.fileName === name)
+      hasPrevLesson.value = currentIndex > 0
+      hasNextLesson.value = currentIndex >= 0 && currentIndex < currentBookLessons.length - 1
+
+      offset = 0
+      currentTime.value = 0
+      currentLineIndex.value = -1
+      currentSentenceIndex = -1
+      sentenceLoopCount = 0
+
       const basePath = `${config.basePath}/${version}`
       const files = {
         mp3: `${name}.mp3`,
@@ -1180,6 +1220,8 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
 
       const lrcText = new TextDecoder('utf-8').decode(lrcBuffer)
       lrcLines.value = parseBilingualLRC(lrcText)
+      // 字幕就绪立即结束 loading 状态，用户可先看课文，音频后台边下边播
+      isLoading.value = false
 
       const ctx = getContext()
       if (gainNode.value) {
@@ -1198,39 +1240,20 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
       gainNode.value = nextGain
       analyserNode.value = nextAnalyser
 
-      await streamAudio(urls.mp3, files.mp3, signal)
+      // 首段解码就绪立即开始播放，其余部分后台续传与缓存
+      await streamAudio(urls.mp3, files.mp3, signal, () => {
+        if (signal.aborted) return
+        if (currentLesson.value) {
+          currentLesson.value = { ...currentLesson.value, duration: duration.value }
+        }
+        play(0)
+      })
       if (signal.aborted) return
 
-      const decodedBuffer = audioBuffer.value as AudioBuffer | null
-      if (!isStreamComplete && decodedBuffer) {
-        const ratio = mp3DownloadProgress.value.totalBytes
-          ? mp3DownloadProgress.value.downloadedBytes / mp3DownloadProgress.value.totalBytes
-          : 1
-        duration.value = decodedBuffer.duration * ratio
+      if (currentLesson.value) {
+        currentLesson.value = { ...currentLesson.value, duration: duration.value }
       }
-
-      currentLesson.value = {
-        name,
-        version,
-        title: name,
-        albumName: version,
-        duration: duration.value
-      }
-
-      const currentBookLessons = getBookLessons(version)
-      const currentIndex = currentBookLessons.findIndex(lesson => lesson.fileName === name)
-      hasPrevLesson.value = currentIndex > 0
-      hasNextLesson.value = currentIndex >= 0 && currentIndex < currentBookLessons.length - 1
-
-      offset = 0
-      currentTime.value = 0
-      currentLineIndex.value = -1
-      currentSentenceIndex = -1
-      sentenceLoopCount = 0
-
-      // 标记音频就绪并自动播放
       audioReady.value = true
-      play()
 
     } catch (err) {
       if (signal.aborted) return

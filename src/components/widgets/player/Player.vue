@@ -10,72 +10,18 @@
       <span>当前网络较慢，可能影响加载速度</span>
     </div>
 
-    <!-- 加载状态 -->
-    <div v-if="isLoading" class="loading-overlay">
-      <div class="loading-content">
-        <div class="loading-spinner">
-          <div class="spinner-ring"></div>
-        </div>
-        <div class="loading-text">
-          <h3>Loading Resources</h3>
-          <p>Loading [{{ displayName }}]...</p>
-        </div>
-
-        <div class="download-progress-container">
-          <div class="progress-item">
-            <div class="progress-header">
-              <span class="progress-label">Audio</span>
-              <span class="progress-percentage">{{ mp3DownloadProgress.progress }}%</span>
-            </div>
-            <div class="progress-bar">
-              <div
-                class="progress-fill"
-                :class="mp3DownloadProgress.status.toLowerCase()"
-                :style="{ width: mp3DownloadProgress.progress + '%' }"
-              ></div>
-            </div>
-            <span v-if="mp3DownloadProgress.status === 'retrying'" class="retry-text">
-              {{ mp3DownloadProgress.error }}
-            </span>
-          </div>
-
-          <div class="progress-item">
-            <div class="progress-header">
-              <span class="progress-label">Lyrics</span>
-              <span class="progress-percentage">{{ lrcDownloadProgress.progress }}%</span>
-            </div>
-            <div class="progress-bar">
-              <div
-                class="progress-fill"
-                :class="lrcDownloadProgress.status.toLowerCase()"
-                :style="{ width: lrcDownloadProgress.progress + '%' }"
-              ></div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- 缓冲状态 -->
-    <div v-if="isBuffering" class="buffering-overlay">
-      <div class="buffering-content">
-        <div class="buffering-spinner"></div>
-        <span class="buffering-text">缓冲中... {{ Math.round(bufferProgress) }}%</span>
-      </div>
-    </div>
-
     <!-- 错误卡片 -->
     <div v-if="error" class="error-card">
       <div class="error-icon">⚠️</div>
       <div class="error-content">
-        <h4>Loading Error</h4>
+        <h4>加载失败</h4>
         <p>{{ error }}</p>
         <button class="retry-btn" @click="retryLoad">重试</button>
       </div>
     </div>
 
-    <!-- 主内容区域 -->
-    <div v-if="!isLoading && !error" class="player-content">
+    <!-- 主内容区域：立即渲染，不再用全屏遮罩阻塞首屏 -->
+    <div v-if="!error" class="player-content">
       <!-- 顶部工具栏：仅展示课程身份、状态、进度与设置 -->
       <div class="top-bar">
         <div class="lesson-info">
@@ -340,7 +286,11 @@
             ref="lyricsContainerRef"
             :class="{ obscured: blindListening || studyMode === 'dictation' }"
           >
+            <div v-if="isLoading && !lrcLines.length" class="lyrics-skeleton" aria-label="正在加载字幕">
+              <div v-for="n in 6" :key="n" class="lyrics-skeleton__item"></div>
+            </div>
             <div
+              v-else
               v-for="(line, index) in lrcLines"
               :key="index"
               class="lyric-line"
@@ -502,7 +452,8 @@
               @click="togglePlay"
               :aria-label="isPlaying ? '暂停' : '播放'"
             >
-              <svg v-if="isPlaying" xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <span v-if="!isPlaying && (isLoading || isBuffering || mp3DownloadProgress.status === 'downloading') && !audioReady" class="play-btn-spinner" aria-hidden="true"></span>
+              <svg v-else-if="isPlaying" xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                 <rect x="6" y="4" width="4" height="16"></rect>
                 <rect x="14" y="4" width="4" height="16"></rect>
               </svg>
@@ -861,6 +812,7 @@ const {
   isOnline,
   isSlowNetwork,
   currentLesson,
+  audioReady,
   hasNextLesson,
   hasPrevLesson,
   bufferProgress,
@@ -2255,6 +2207,35 @@ onUnmounted(() => {
   }
 }
 
+.play-btn-spinner {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2.5px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #fff;
+  animation: spin 0.75s linear infinite;
+}
+
+.lyrics-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lyrics-skeleton__item {
+  height: 54px;
+  border-radius: 14px;
+  background: linear-gradient(
+    90deg,
+    var(--glass-bg) 25%,
+    var(--glass-bg-strong) 50%,
+    var(--glass-bg) 75%
+  );
+  background-size: 200% 100%;
+  border: 1px solid var(--glass-border-subtle);
+  animation: skeleton-shimmer 1.4s ease-in-out infinite;
+}
+
 .lyric-row-top {
   display: flex;
   align-items: baseline;
@@ -2732,6 +2713,11 @@ onUnmounted(() => {
       grid-column: 1 / -1;
     }
   }
+}
+
+@keyframes skeleton-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
 }
 
 /* ===== 动画 ===== */
