@@ -405,34 +405,8 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
     currentTime.value = Math.min(elapsed, maxPlayable)
 
     updateCurrentLine(currentTime.value)
-    checkSentenceEnd()
 
     animationId = requestAnimationFrame(updateTime)
-  }
-
-  const checkSentenceEnd = (): void => {
-    if (!settings.enableSentenceLoop || currentSentenceIndex < 0) return
-
-    const currentSentence = lrcLines.value[currentSentenceIndex]
-    if (!currentSentence) return
-
-    const nextSentence = lrcLines.value[currentSentenceIndex + 1]
-    const sentenceEndTime = nextSentence ? nextSentence.time : duration.value
-
-    if (currentTime.value >= sentenceEndTime - 0.1) {
-      sentenceLoopCount++
-
-      if (sentenceLoopCount < settings.sentenceLoopCount) {
-        seek(currentSentence.time)
-      } else {
-        currentSentenceIndex = -1
-        sentenceLoopCount = 0
-
-        if (!settings.continueAfterLoop) {
-          pause()
-        }
-      }
-    }
   }
 
   const scheduleNextBufferCheck = (generation = playbackSession.current): void => {
@@ -562,6 +536,40 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
       
       if (!isPlaying.value) {
         return
+      }
+
+      if (settings.enableSentenceLoop && lrcLines.value.length > 0) {
+        const idx =
+          currentSentenceIndex >= 0
+            ? currentSentenceIndex
+            : lrcLines.value.findLastIndex(line => line.time <= startOffset + 0.05)
+        const targetLine = idx >= 0 ? lrcLines.value[idx] : null
+
+        if (targetLine) {
+          const maxLoops = Math.max(1, settings.sentenceLoopCount || 1)
+          sentenceLoopCount += 1
+
+          if (sentenceLoopCount < maxLoops) {
+            currentSentenceIndex = idx
+            schedulePlayFrom(targetLine.time)
+            return
+          }
+
+          // 达到本句循环次数后重置，再根据设置决定继续播放还是暂停
+          sentenceLoopCount = 0
+          currentSentenceIndex = -1
+          if (!settings.continueAfterLoop) {
+            isPlaying.value = false
+            state.value = StreamingPlayerState.PAUSED
+            offset = targetLine.time
+            currentTime.value = targetLine.time
+            if (animationId) {
+              cancelAnimationFrame(animationId)
+              animationId = null
+            }
+            return
+          }
+        }
       }
 
       if (!isStreamComplete) {
@@ -726,6 +734,8 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
 
     offset = newTime
     currentTime.value = newTime
+    currentSentenceIndex = -1
+    sentenceLoopCount = 0
 
     if (wasPlaying) {
       if (!isStreamComplete && audioBuffer.value && newTime >= bufferedUntilTime - 0.1) {

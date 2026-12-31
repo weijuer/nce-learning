@@ -1,15 +1,5 @@
 <template>
   <div class="player-container" :class="{ 'is-loading': isLoading, 'is-buffering': isBuffering, 'is-embedded': props.embedded }">
-    <!-- 网络状态提示 -->
-    <div v-if="!isOnline" class="network-warning offline">
-      <span class="warning-icon">⚠️</span>
-      <span>您已离线，请检查网络连接</span>
-    </div>
-    <div v-else-if="isSlowNetwork" class="network-warning slow">
-      <span class="warning-icon">📶</span>
-      <span>当前网络较慢，可能影响加载速度</span>
-    </div>
-
     <!-- 错误卡片 -->
     <div v-if="error" class="error-card">
       <div class="error-icon">⚠️</div>
@@ -633,6 +623,7 @@ import { scoreTextSimilarity, type LearningMode, useLearningProgress } from '@/c
 import { formatTime } from '@/utils/common'
 import { extractVocabFromLRC, tokenizeEnglishLine } from '@/utils/vocab-generator'
 import { useVocab } from '@/composables/useVocab'
+import { useToast } from '@/composables/useToast'
 import type { VocabEntry } from '@/types'
 import VocabPanel from './VocabPanel.vue'
 import WordLookupSheet from './WordLookupSheet.vue'
@@ -757,6 +748,7 @@ const randomizeVizMode = () => {
 const lookupEntry = ref<VocabEntry | null>(null)
 const lookupLoading = ref(false)
 const { lookupWord, playWordAudio, isWordSaved, toggleSaveWord } = useVocab()
+const { showToast } = useToast()
 
 const lessonVocabWordSet = computed(() => {
   return new Set(extractVocabFromLRC(lrcLines.value, 16).map(item => item.word.toLowerCase()))
@@ -1327,6 +1319,40 @@ const handleKeydown = (e: KeyboardEvent) => {
       break
   }
 }
+
+watch(
+  isOnline,
+  (online, prevOnline) => {
+    if (!online) {
+      showToast({
+        title: '当前处于离线状态',
+        description: '仅可使用已缓存的课程资源',
+        type: 'error'
+      })
+    } else if (prevOnline === false) {
+      showToast({
+        title: '网络已恢复',
+        description: '现在可以正常加载与缓存课程',
+        type: 'success'
+      })
+    }
+  },
+  { immediate: true }
+)
+
+watch(
+  isSlowNetwork,
+  slow => {
+    if (slow && isOnline.value) {
+      showToast({
+        title: '当前网络较慢',
+        description: '可能影响音频加载速度',
+        type: 'warning'
+      })
+    }
+  },
+  { immediate: true }
+)
 
 onMounted(() => {
   document.addEventListener('keydown', handleKeydown)
