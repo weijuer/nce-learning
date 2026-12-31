@@ -23,8 +23,8 @@
 
     .w-tab__slider {
       position: absolute;
-      background-color: var(--color-secondary, #3b82f6);
-      box-shadow: 0 4px 6px -1px rgba(59, 130, 246, 0.3);
+      background-color: var(--color-primary);
+      box-shadow: 0 4px 12px color-mix(in srgb, var(--color-primary) 32%, transparent);
       border-radius: 0.5rem;
       transition: all 0.3s ease;
       z-index: 0;
@@ -44,19 +44,19 @@
       cursor: pointer;
       font-size: 0.85rem;
       font-weight: 500;
-      color: var(--text-secondary, #6b7280);
+      color: var(--color-text-dim);
       white-space: nowrap;
       box-sizing: border-box;
       transition: all 0.3s ease;
 
       &:hover {
-        color: var(--color-secondary, #3b82f6);
+        color: var(--color-primary);
         opacity: 0.9;
       }
 
       &.active {
-        color: var(--primary-text, #ffffff);
-        background-color: var(--color-secondary, #3b82f6);
+        color: #fff;
+        background-color: var(--color-primary);
       }
 
       &.disabled {
@@ -80,7 +80,11 @@
     --tabs-pills-radius: 50rem;
 
     .w-tabs__header {
-      background-color: var(--color-bg, #f3f4f6);
+      background-color: var(--glass-bg);
+      backdrop-filter: var(--glass-blur);
+      -webkit-backdrop-filter: var(--glass-blur);
+      border: 1px solid var(--glass-border);
+      box-shadow: var(--glass-highlight);
       padding: 0.25rem;
       border-radius: var(--tabs-pills-radius);
 

@@ -2,21 +2,22 @@
 @import url('./variables.css');
 
 :root {
-  --color-accent: light-dark(#aa3bff, #bb6bff);
+  /* 统一引用 variables.css 主色令牌，杜绝多套紫色/蓝色混用 */
+  --color-accent: var(--w-color-primary);
   --color-surface: light-dark(#f8f9fa, #0a0a0a);
   --color-bg: light-dark(#ffffff, #000000);
-  --color-primary: light-dark(#aa3bff, #bb6bff);
-  --color-secondary: light-dark(#9353d3, #8a47c4);
+  --color-primary: var(--w-color-primary);
+  --color-secondary: var(--w-color-secondary);
   --color-text: light-dark(#09090b, #f5f5f5);
-  --color-text-dim: light-dark(#888888, #a0a0a0);
-  --color-text-muted: light-dark(#555555, #6b6b6b);
-  --color-cyan: light-dark(#b44aff, #c88bff);
-  --color-cyan-dim: light-dark(#7a2db8, #8a4dcc);
-  --color-cyan-glow: light-dark(rgba(180, 74, 255, 0.3), rgba(200, 139, 255, 0.4));
-  --color-cyan-glow-strong: light-dark(rgba(180, 74, 255, 0.6), rgba(200, 139, 255, 0.7));
-  --color-green: light-dark(#00ff41, #00ff88);
-  --color-green-dim: light-dark(#00aa2a, #00cc6a);
-  --color-green-glow: light-dark(rgba(0, 255, 65, 0.25), rgba(0, 255, 136, 0.3));
+  --color-text-dim: light-dark(#71717a, #a1a1aa);
+  --color-text-muted: light-dark(#52525b, #71717a);
+  --color-cyan: var(--w-color-primary);
+  --color-cyan-dim: var(--w-color-secondary);
+  --color-cyan-glow: color-mix(in srgb, var(--w-color-primary) 32%, transparent);
+  --color-cyan-glow-strong: color-mix(in srgb, var(--w-color-primary) 58%, transparent);
+  --color-green: var(--w-color-success);
+  --color-green-dim: var(--w-color-success-hover);
+  --color-green-glow: color-mix(in srgb, var(--w-color-success) 28%, transparent);
   --color-border: light-dark(#e5e4e7, #333333);
   --color-border-dim: light-dark(#ccc, #333333);
   --color-border-muted: light-dark(#999, #6b6b6b);

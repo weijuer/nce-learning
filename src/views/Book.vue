@@ -1,17 +1,20 @@
 <script name="book" setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { WTabs, WTab, WDrawer } from '@/components/layouts'
-import { Player, MiniPlayer } from 'Widgets'
+import { Player } from 'Widgets'
 
 import { NCE_JSON } from '@/utils/nce-data'
 import { useStreamingPlayer } from 'Composables/useStreamingPlayer'
+import { usePlayerSheet } from 'Composables/usePlayerSheet'
 import { useLearningProgress } from '@/composables/useLearningProgress'
 import { buildLessonGroups, getLessonTitle } from '@/utils/lesson-library'
 
+const route = useRoute()
 const books = ref(NCE_JSON || {})
+const { isSheetOpen, openSheet, closeSheet, showMiniBar } = usePlayerSheet()
 
 const state = reactive({
-  isOpen: false,
   title: '',
   description: '',
   name: '',
@@ -25,9 +28,6 @@ const {
   loadLesson
 } = useStreamingPlayer()
 
-const hasActivePlayback = Boolean(currentLesson.value?.name || isPlaying.value || currentTime.value > 0)
-const showMiniPlayer = ref(hasActivePlayback)
-const hasPlayHistory = ref(hasActivePlayback)
 const searchText = ref('')
 
 const levelMeta = {
@@ -114,18 +114,28 @@ const handleLocateBook = (version: string) => {
   }
 }
 
+watch(
+  () => route.query.book,
+  book => {
+    if (typeof book === 'string') {
+      handleLocateBook(book)
+    }
+  },
+  { immediate: true }
+)
+
 const isCurrentCourse = (version: string, fileName: string) => {
   return currentLesson.value?.version === version && currentLesson.value?.name === fileName
 }
 
 const goLesson = (name: string, version: string | number) => {
-  state.isOpen = true
+  openSheet()
   state.title = getLessonTitle(name)
   state.description = name
   state.name = name
   state.version = version as string
   touchLesson(version as string, name, state.description)
-  
+
   loadLesson(name, version as string)
 }
 
@@ -137,34 +147,95 @@ const handleLessonChange = (payload: { name: string; version: string; title: str
 }
 
 const handleDrawerClose = () => {
+  closeSheet()
   if (currentLesson.value?.name || currentTime.value > 0 || isPlaying.value) {
-    hasPlayHistory.value = true
-    showMiniPlayer.value = true
+    showMiniBar()
   }
 }
 
-const handleMiniClose = () => {
-  showMiniPlayer.value = false
-}
-
-const openDrawer = () => {
-  state.isOpen = true
-}
-
-watch(isPlaying, (playing) => {
-  if (playing && !state.isOpen) {
-    hasPlayHistory.value = true
-    showMiniPlayer.value = true
-  } else if (!playing && currentTime.value === 0 && !currentLesson.value?.name) {
-    showMiniPlayer.value = false
+watch(
+  () => isSheetOpen.value,
+  open => {
+    if (open && !state.name && currentLesson.value?.name) {
+      state.name = currentLesson.value.name
+      state.version = currentLesson.value.version
+      state.title = getLessonTitle(currentLesson.value.name)
+      state.description = currentLesson.value.name
+    }
   }
+)
+
+
+const booksContainerRef = ref<HTMLElement | null>(null)
+let revealObserver: IntersectionObserver | null = null
+
+const setupRevealObserver = async () => {
+  await nextTick()
+  revealObserver?.disconnect()
+
+  const root = booksContainerRef.value
+  if (!root) return
+
+  const cards = root.querySelectorAll<HTMLElement>('.lesson')
+  if (!cards.length) return
+
+  const prefersReduced =
+    typeof window !== 'undefined' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+  if (prefersReduced || typeof IntersectionObserver === 'undefined') {
+    cards.forEach(card => card.classList.add('is-revealed'))
+    return
+  }
+
+  let batchIndex = 0
+  let batchResetTimer: ReturnType<typeof setTimeout> | null = null
+
+  revealObserver = new IntersectionObserver(
+    entries => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue
+        const el = entry.target as HTMLElement
+        const delayIdx = Math.min(batchIndex++, 5)
+        el.style.setProperty('--reveal-delay', String(delayIdx))
+        el.classList.add('is-revealed')
+        revealObserver?.unobserve(el)
+      }
+
+      if (batchResetTimer) clearTimeout(batchResetTimer)
+      batchResetTimer = setTimeout(() => {
+        batchIndex = 0
+      }, 120)
+    },
+    {
+      rootMargin: '0px 0px -24px 0px',
+      threshold: 0.08
+    }
+  )
+
+  cards.forEach(card => {
+    if (!card.classList.contains('is-revealed')) {
+      revealObserver?.observe(card)
+    }
+  })
+}
+
+watch([activeTabIndex, searchText], () => {
+  setupRevealObserver()
 })
 
+onMounted(() => {
+  setupRevealObserver()
+})
 
+onUnmounted(() => {
+  revealObserver?.disconnect()
+  revealObserver = null
+})
 </script>
 
 <template>
-  <div class="book">
+  <div ref="booksContainerRef" class="book">
     <header class="learning-hero">
       <div class="learning-guide">
         <h1 class="title">新概念英语课程库</h1>
@@ -285,7 +356,7 @@ watch(isPlaying, (playing) => {
     </w-tabs>
 
     <w-drawer
-      v-model="state.isOpen"
+      v-model="isSheetOpen"
       position="bottom"
       width="100%"
       height="80dvh"
@@ -300,17 +371,9 @@ watch(isPlaying, (playing) => {
         :version="state.version"
         embedded
         @lesson-change="handleLessonChange"
-        @close="state.isOpen = false; handleDrawerClose()"
+        @close="handleDrawerClose"
       />
     </w-drawer>
-
-    <MiniPlayer
-      v-if="hasPlayHistory"
-      :class="{ active: showMiniPlayer }"
-      @open-drawer="openDrawer"
-      @close="handleMiniClose"
-      @locate="handleLocateBook"
-    />
   </div>
 </template>
 
@@ -518,11 +581,27 @@ watch(isPlaying, (playing) => {
       border-radius: 16px;
       border: 1px solid var(--glass-border);
       box-shadow: var(--glass-highlight), var(--glass-shadow);
-      transition: transform 0.18s ease, border-color 0.18s ease, background-color 0.18s ease, box-shadow 0.18s ease;
+      transition:
+        transform 0.18s ease,
+        border-color 0.18s ease,
+        background-color 0.18s ease,
+        box-shadow 0.18s ease;
       overflow: hidden;
       cursor: pointer;
       content-visibility: auto;
       contain-intrinsic-size: auto 116px;
+      opacity: 0;
+      transform: translateY(18px) scale(0.97);
+
+      &.is-revealed {
+        animation: lesson-reveal 0.44s cubic-bezier(0.22, 1, 0.36, 1) calc(var(--reveal-delay, 0) * 45ms) both;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        opacity: 1;
+        transform: none;
+        animation: none !important;
+      }
 
       @media (hover: hover) and (pointer: fine) {
         &:hover {
@@ -634,6 +713,17 @@ watch(isPlaying, (playing) => {
       font-size: 0.85rem;
       color: var(--color-text-dim);
     }
+  }
+}
+
+@keyframes lesson-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
   }
 }
 

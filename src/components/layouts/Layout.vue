@@ -1,6 +1,63 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import BackToTop from '../widgets/BackToTop.vue'
+import MiniPlayer from '../widgets/player/MiniPlayer.vue'
+import { useStreamingPlayer } from 'Composables/useStreamingPlayer'
+import { usePlayerSheet } from 'Composables/usePlayerSheet'
+
+const route = useRoute()
+const router = useRouter()
+const { currentLesson, isPlaying, currentTime } = useStreamingPlayer()
+const {
+  isSheetOpen,
+  isMinimizedToOrb,
+  isMiniHidden,
+  openSheet,
+  collapseToOrb,
+  expandFromOrb,
+  hideMini
+} = usePlayerSheet()
+
+const hasGlobalPlayback = computed(() =>
+  Boolean(currentLesson.value?.name || isPlaying.value || currentTime.value > 0)
+)
+
+const shouldShowGlobalMini = computed(() => {
+  if (!hasGlobalPlayback.value || isMiniHidden.value) return false
+  if (route.name === 'Lesson') return false
+  if (route.name === 'Books' && isSheetOpen.value) return false
+  // 首页/关于页的气泡球仅在正在播放时显示
+  if ((route.name === 'Home' || route.name === 'About') && !isPlaying.value) return false
+  return true
+})
+
+watch(
+  () => route.name,
+  routeName => {
+    if (routeName === 'Home' || routeName === 'About') {
+      collapseToOrb()
+    } else if (routeName === 'Books') {
+      expandFromOrb()
+    }
+  },
+  { immediate: true }
+)
+
+const handleGlobalOpenDrawer = async () => {
+  if (route.name !== 'Books') {
+    await router.push('/books')
+  }
+  openSheet()
+}
+
+const handleGlobalLocate = async (version: string) => {
+  if (route.name !== 'Books') {
+    await router.push({ path: '/books', query: { book: version } })
+  } else {
+    router.replace({ path: '/books', query: { book: version } })
+  }
+}
 
 type ThemeMode = 'system' | 'light' | 'dark'
 
@@ -239,6 +296,15 @@ const toggleTheme = (e: MouseEvent | TouchEvent) => {
         <back-to-top></back-to-top>
       </article>
     </main>
+    <MiniPlayer
+      v-if="shouldShowGlobalMini"
+      :minimized="isMinimizedToOrb"
+      @open-drawer="handleGlobalOpenDrawer"
+      @close="hideMini"
+      @locate="handleGlobalLocate"
+      @expand="expandFromOrb"
+      @collapse="collapseToOrb"
+    />
     <footer class="app-footer">
       <div class="app-footer__container container">
         <div class="copyright">© 2016 — present Weijuer. All rights reserved.</div>

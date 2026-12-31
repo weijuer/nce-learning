@@ -1,5 +1,26 @@
 <template>
-  <div class="mini-player" :class="{ 'is-playing': isPlaying }" role="region" aria-label="迷你播放器">
+  <transition name="mini-morph" mode="out-in">
+    <!-- 悬浮气泡小圆球模式（Home / About 或手动收起） -->
+    <button
+      v-if="minimized"
+      key="orb"
+      type="button"
+      class="mini-orb"
+      :class="{ 'is-playing': isPlaying }"
+      :style="{ '--orb-deg': `${Math.round(progress * 3.6)}deg` }"
+      :aria-label="currentLessonName ? `展开播放器：${currentLessonName}` : '展开迷你播放器'"
+      :title="currentLessonName || '展开迷你播放器'"
+      @click="emit('expand')"
+    >
+      <span class="mini-orb__inner">
+        <span class="mini-orb__bars" aria-hidden="true">
+          <i></i><i></i><i></i>
+        </span>
+      </span>
+    </button>
+
+    <!-- 完整简洁播放器模式 -->
+    <div v-else key="bar" class="mini-player active" :class="{ 'is-playing': isPlaying }" role="region" aria-label="迷你播放器">
     <div class="mini-player__progress" aria-hidden="true">
       <div class="mini-player__progress-fill" :style="{ width: progress + '%' }"></div>
     </div>
@@ -151,6 +172,18 @@
 
         <button
           type="button"
+          class="mini-icon-btn mini-collapse-btn"
+          aria-label="收起为悬浮气泡"
+          title="收起为气泡"
+          @click.stop="emit('collapse')"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="6 9 12 15 18 9"></polyline>
+          </svg>
+        </button>
+
+        <button
+          type="button"
           class="mini-close-btn"
           aria-label="收起播放器"
           title="暂停并收起"
@@ -162,17 +195,28 @@
         </button>
       </div>
     </div>
-  </div>
+    </div>
+  </transition>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useStreamingPlayer, PLAY_MODE_LABELS } from 'Composables/useStreamingPlayer'
 
+interface Props {
+  minimized?: boolean
+}
+
+withDefaults(defineProps<Props>(), {
+  minimized: false
+})
+
 const emit = defineEmits<{
   (e: 'open-drawer'): void
   (e: 'close'): void
   (e: 'locate', version: string): void
+  (e: 'expand'): void
+  (e: 'collapse'): void
 }>()
 
 const {
@@ -515,5 +559,99 @@ const closePlayer = () => {
   to {
     transform: rotate(360deg);
   }
+}
+
+/* 悬浮气泡小圆球 */
+.mini-orb {
+  --orb-deg: 0deg;
+  position: fixed;
+  right: clamp(1rem, 3.5vw, 1.75rem);
+  bottom: calc(1.25rem + env(safe-area-inset-bottom, 0px));
+  z-index: 160;
+  width: 50px;
+  height: 50px;
+  padding: 2.5px;
+  border: none;
+  border-radius: 50%;
+  background: conic-gradient(var(--color-primary) var(--orb-deg), var(--glass-border) 0deg);
+  box-shadow:
+    0 10px 28px color-mix(in srgb, var(--color-primary) 30%, transparent),
+    var(--glass-shadow);
+  cursor: pointer;
+  transition: transform 0.2s cubic-bezier(0.32, 0.72, 0, 1), box-shadow 0.2s ease;
+
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      transform: scale(1.08);
+    }
+  }
+
+  &:active {
+    transform: scale(0.92);
+  }
+}
+
+.mini-orb__inner {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: var(--glass-bg-strong);
+  backdrop-filter: var(--glass-blur-heavy);
+  -webkit-backdrop-filter: var(--glass-blur-heavy);
+  box-shadow: var(--glass-highlight);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mini-orb__bars {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 16px;
+
+  i {
+    display: block;
+    width: 3px;
+    height: 100%;
+    border-radius: 999px;
+    background: var(--color-primary);
+    transform: scaleY(0.45);
+    animation: orb-bar-pulse 0.85s ease-in-out infinite;
+    animation-play-state: paused;
+
+    &:nth-child(2) {
+      animation-delay: -0.25s;
+      transform: scaleY(0.8);
+    }
+
+    &:nth-child(3) {
+      animation-delay: -0.5s;
+    }
+  }
+}
+
+.mini-orb.is-playing .mini-orb__bars i {
+  animation-play-state: running;
+}
+
+@keyframes orb-bar-pulse {
+  0%, 100% {
+    transform: scaleY(0.32);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.mini-morph-enter-active,
+.mini-morph-leave-active {
+  transition: opacity 0.2s ease, transform 0.26s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.mini-morph-enter-from,
+.mini-morph-leave-to {
+  opacity: 0;
+  transform: scale(0.82) translateY(10px);
 }
 </style>

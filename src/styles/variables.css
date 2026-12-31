@@ -7,22 +7,22 @@
   --w-color-brand: #f0bd26;
   --w-color-brand-hover: #f2d92c;
 
-  /* theme */
+  /* theme — 全站唯一主色系（与 app.css --color-primary 保持一致） */
   --w-color-default: light-dark(#e4e4e7, #2e2e2e);
-  --w-color-primary: light-dark(#006fee, #0078d4);
-  --w-color-secondary: light-dark(#9353d3, #8a47c4);
-  --w-color-success: light-dark(#00c853, #00b359);
-  --w-color-warning: light-dark(#ff9800, #ff9800);
-  --w-color-info: light-dark(#009688, #009688);
-  --w-color-danger: light-dark(#f44336, #f44336);
+  --w-color-primary: light-dark(#8b3dff, #a864ff);
+  --w-color-secondary: light-dark(#6f2ce0, #8f4cf5);
+  --w-color-success: light-dark(#10b981, #34d399);
+  --w-color-warning: light-dark(#f59e0b, #fbbf24);
+  --w-color-info: light-dark(#0ea5e9, #38bdf8);
+  --w-color-danger: light-dark(#ef4444, #f87171);
 
   /* theme-hover */
   --w-color-default-hover: light-dark(#c9c9cf, #4d4d52);
-  --w-color-primary-hover: light-dark(#005bc4, #0078d4);
-  --w-color-secondary-hover: light-dark(#6d37a3, #8a47c4);
-  --w-color-success-hover: light-dark(#009e4b, #00b359);
-  --w-color-warning-hover: light-dark(#e68000, #ff9800);
-  --w-color-danger-hover: light-dark(#d3382c, #f44336);
+  --w-color-primary-hover: light-dark(#7628f0, #9a52ff);
+  --w-color-secondary-hover: light-dark(#5b21c4, #7c3ce0);
+  --w-color-success-hover: light-dark(#059669, #10b981);
+  --w-color-warning-hover: light-dark(#d97706, #f59e0b);
+  --w-color-danger-hover: light-dark(#dc2626, #ef4444);
 
   /* color-contrast */
   --w-color-contrast-lower: hsl(240, 6%, 26%);
