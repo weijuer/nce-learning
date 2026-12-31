@@ -1,23 +1,97 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import BackToTop from '../widgets/BackToTop.vue'
 
+type ThemeMode = 'system' | 'light' | 'dark'
+
+const THEME_STORAGE_KEY = 'nce-theme-mode-v1'
+const THEME_CYCLE: ThemeMode[] = ['system', 'light', 'dark']
+
+const themeMode = ref<ThemeMode>('system')
 const isDark = ref(false)
 let isTransitioning = false
+let mediaQuery: MediaQueryList | null = null
+
+const themeLabelMap: Record<ThemeMode, string> = {
+  system: '跟随系统',
+  light: '亮色模式',
+  dark: '暗色模式'
+}
+
+const nextThemeMode = computed<ThemeMode>(() => {
+  const idx = THEME_CYCLE.indexOf(themeMode.value)
+  return THEME_CYCLE[(idx + 1) % THEME_CYCLE.length]
+})
+
+const themeAriaLabel = computed(
+  () => `当前主题：${themeLabelMap[themeMode.value]}，点击切换为${themeLabelMap[nextThemeMode.value]}`
+)
+
+const applyTheme = (mode: ThemeMode) => {
+  const root = document.documentElement
+  const prefersDark = mediaQuery?.matches ?? window.matchMedia('(prefers-color-scheme: dark)').matches
+
+  if (mode === 'system') {
+    root.classList.remove('dark', 'light')
+    isDark.value = prefersDark
+  } else {
+    root.classList.toggle('dark', mode === 'dark')
+    root.classList.toggle('light', mode === 'light')
+    isDark.value = mode === 'dark'
+  }
+}
+
+const handleSystemThemeChange = () => {
+  if (themeMode.value === 'system') {
+    applyTheme('system')
+  }
+}
 
 onMounted(() => {
-  const root = document.documentElement
-  isDark.value =
-    root.classList.contains('dark') || window.matchMedia('(prefers-color-scheme: dark)').matches
+  mediaQuery = window.matchMedia('(prefers-color-scheme: dark)')
+  mediaQuery.addEventListener('change', handleSystemThemeChange)
+
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY)
+    if (saved === 'light' || saved === 'dark' || saved === 'system') {
+      themeMode.value = saved
+    }
+  } catch {
+    themeMode.value = 'system'
+  }
+
+  applyTheme(themeMode.value)
+})
+
+onUnmounted(() => {
+  mediaQuery?.removeEventListener('change', handleSystemThemeChange)
 })
 
 const toggleTheme = (e: MouseEvent | TouchEvent) => {
   if (isTransitioning) return
-  
+
+  const nextMode = nextThemeMode.value
+  const prevDark = isDark.value
+  const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+  themeMode.value = nextMode
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, nextMode)
+  } catch {}
+
+  const willBeDark =
+    nextMode === 'system'
+      ? (mediaQuery?.matches ?? window.matchMedia('(prefers-color-scheme: dark)').matches)
+      : nextMode === 'dark'
+
+  if (prefersReducedMotion || prevDark === willBeDark || !document.startViewTransition) {
+    applyTheme(nextMode)
+    return
+  }
+
   isTransitioning = true
-  const newIsDark = !isDark.value
-  const root = document.documentElement
-  const { clientX, clientY } = e instanceof MouseEvent ? e : e.touches[0]
+  const { clientX, clientY } =
+    e instanceof MouseEvent ? e : e.touches[0] ?? { clientX: window.innerWidth / 2, clientY: 0 }
 
   const radius = Math.hypot(
     Math.max(clientX, window.innerWidth - clientX),
@@ -26,17 +100,10 @@ const toggleTheme = (e: MouseEvent | TouchEvent) => {
 
   const clipPathStart = `circle(0% at ${clientX}px ${clientY}px)`
   const clipPathEnd = `circle(${radius}px at ${clientX}px ${clientY}px)`
-
-  const animationConfig = {
-    duration: 500,
-    easing: 'cubic-bezier(0.4, 0, 0.2, 1)',
-    fill: 'forwards' as const
-  }
+  const styleId = 'theme-transition-styles'
 
   const injectTransitionStyles = () => {
-    const styleId = 'theme-transition-styles'
     let styleEl = document.getElementById(styleId)
-    
     if (!styleEl) {
       styleEl = document.createElement('style')
       styleEl.id = styleId
@@ -45,63 +112,32 @@ const toggleTheme = (e: MouseEvent | TouchEvent) => {
 
     styleEl.textContent = `
       ::view-transition-old(root) {
-        animation: clip-out ${animationConfig.duration}ms ${animationConfig.easing} forwards;
+        animation: none;
         z-index: 1;
       }
       ::view-transition-new(root) {
-        animation: clip-in ${animationConfig.duration}ms ${animationConfig.easing} forwards;
+        animation: theme-clip-in 420ms cubic-bezier(0.32, 0.72, 0, 1) forwards;
         z-index: 2;
       }
-      @keyframes clip-in {
+      @keyframes theme-clip-in {
         from { clip-path: ${clipPathStart}; }
         to { clip-path: ${clipPathEnd}; }
-      }
-      @keyframes clip-out {
-        from { clip-path: ${clipPathEnd}; }
-        to { clip-path: ${clipPathStart}; }
       }
     `
   }
 
   const cleanupTransitionStyles = () => {
-    const styleEl = document.getElementById('theme-transition-styles')
-    if (styleEl) {
-      styleEl.remove()
-    }
-  }
-
-  injectTransitionStyles()
-
-  const handleTransitionComplete = () => {
-    cleanupTransitionStyles()
+    document.getElementById(styleId)?.remove()
     isTransitioning = false
   }
 
-  if (!document.startViewTransition) {
-    const animation = root.animate(
-      [
-        { clipPath: clipPathStart },
-        { clipPath: clipPathEnd }
-      ],
-      animationConfig
-    )
-
-    animation.onfinish = () => {
-      root.classList.toggle('dark', newIsDark)
-      root.classList.toggle('light', !newIsDark)
-      isDark.value = newIsDark
-      handleTransitionComplete()
-    }
-
-    animation.oncancel = handleTransitionComplete
-    return
-  }
-
-  document.startViewTransition(() => {
-    root.classList.toggle('dark', newIsDark)
-    root.classList.toggle('light', !newIsDark)
-    isDark.value = newIsDark
-  }).finished.then(handleTransitionComplete).catch(handleTransitionComplete)
+  injectTransitionStyles()
+  document
+    .startViewTransition(() => {
+      applyTheme(nextMode)
+    })
+    .finished.then(cleanupTransitionStyles)
+    .catch(cleanupTransitionStyles)
 }
 </script>
 
@@ -129,18 +165,64 @@ const toggleTheme = (e: MouseEvent | TouchEvent) => {
               <router-link to="/about">About</router-link>
             </li>
             <li class="split-navigation__item">
-              <button 
-                @click="toggleTheme" 
-                :class="['theme-toggle', { 'is-dark': isDark }]"
-                :aria-label="isDark ? '切换到亮色主题' : '切换到暗色主题'"
-                :aria-pressed="isDark"
+              <button
+                type="button"
+                @click="toggleTheme"
+                :class="['theme-toggle', `is-${themeMode}`, { 'is-dark': isDark }]"
+                :aria-label="themeAriaLabel"
+                :title="themeAriaLabel"
               >
-                <svg class="icon" viewBox="0 0 1024 1024" aria-hidden="true">
-                  <path
-                    d="M512 64a448 448 0 1 1 0 896 448 448 0 0 1 0-896z m0 96a352 352 0 1 0 0 704 352 352 0 0 0 0-704z m32 64v576a288 288 0 1 1 0-576z"
-                  ></path>
-                </svg>
-                <span class="sr-only">{{ isDark ? '当前：暗色主题' : '当前：亮色主题' }}</span>
+                <transition name="theme-icon-pop" mode="out-in">
+                  <!-- 跟随系统 -->
+                  <svg
+                    v-if="themeMode === 'system'"
+                    key="system"
+                    class="theme-icon"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <rect x="2" y="3" width="20" height="14" rx="2.5"></rect>
+                    <line x1="8" y1="21" x2="16" y2="21"></line>
+                    <line x1="12" y1="17" x2="12" y2="21"></line>
+                  </svg>
+                  <!-- 亮色 -->
+                  <svg
+                    v-else-if="themeMode === 'light'"
+                    key="light"
+                    class="theme-icon"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <circle cx="12" cy="12" r="4.2"></circle>
+                    <path d="M12 2.5v2M12 19.5v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2.5 12h2M19.5 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path>
+                  </svg>
+                  <!-- 暗色 -->
+                  <svg
+                    v-else
+                    key="dark"
+                    class="theme-icon"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M21 12.8A8.5 8.5 0 1 1 11.2 3a6.6 6.6 0 0 0 9.8 9.8Z"></path>
+                  </svg>
+                </transition>
+                <span class="sr-only">{{ themeAriaLabel }}</span>
               </button>
             </li>
           </ul>
@@ -226,9 +308,10 @@ const toggleTheme = (e: MouseEvent | TouchEvent) => {
   flex-direction: column;
   height: 100%;
   min-height: 100vh;
+  min-height: 100dvh;
 
   .holy-grail__main {
-    padding-block-start: 8rem;
+    padding-block-start: calc(clamp(4.5rem, 12vw, 7rem) + env(safe-area-inset-top, 0px));
     flex-grow: 1;
     display: flex;
     flex-direction: row;
@@ -260,9 +343,12 @@ const toggleTheme = (e: MouseEvent | TouchEvent) => {
   left: 0;
   right: 0;
   z-index: 200;
-  background: light-dark(#ffffffd9, #000000d9);
-  backdrop-filter: blur(12px);
-  border-bottom: 1px solid var(--color-border);
+  padding-top: env(safe-area-inset-top, 0px);
+  background: var(--glass-bg-strong);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border-bottom: 1px solid var(--glass-border-subtle);
+  box-shadow: var(--glass-highlight);
   transition:
     opacity 0.6s ease,
     transform 0.6s ease;
@@ -282,8 +368,10 @@ const toggleTheme = (e: MouseEvent | TouchEvent) => {
 
 .app-footer {
   color: var(--color-text);
-  font-size: 14px;
-  background: light-dark(#ffffffd9, #000000d9);
+  font-size: clamp(12px, 3vw, 14px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  background: var(--glass-bg-subtle);
+  border-top: 1px solid var(--glass-border-subtle);
 
   .app-footer__container {
     padding: 14px 2px;
@@ -304,6 +392,10 @@ const toggleTheme = (e: MouseEvent | TouchEvent) => {
 
   .split-navigation__item {
     a {
+      display: inline-flex;
+      align-items: center;
+      min-height: 40px;
+      white-space: nowrap;
       font-family: var(--font-mono);
       font-size: clamp(0.85rem, 2.5vw, 1rem);
       font-weight: 400;
@@ -355,24 +447,69 @@ const toggleTheme = (e: MouseEvent | TouchEvent) => {
 }
 
 .theme-toggle {
-  width: clamp(30px, 2.5vw, 40px);
-  aspect-ratio: 1 / 1;
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+  min-height: 38px;
+  padding: 0;
   border-radius: 50%;
-  background-color: var(--color-surface);
-  border: 1px solid var(--color-border);
+  background: var(--glass-bg);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-highlight);
   color: var(--color-text-dim);
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: all 0.2s linear;
-  box-shadow: var(--color-shadow);
+  transition: color 0.18s ease, border-color 0.18s ease, background 0.18s ease, transform 0.14s ease;
 
-  &.is-dark {
-    .icon {
-      transform: rotate(180deg);
+  .theme-icon {
+    width: 18px;
+    height: 18px;
+    display: block;
+    flex-shrink: 0;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      color: var(--color-primary);
+      border-color: color-mix(in srgb, var(--color-primary) 45%, var(--glass-border));
+      background: var(--glass-bg-strong);
     }
   }
+
+  &:active {
+    transform: scale(0.92);
+  }
+
+  &.is-system {
+    color: var(--color-primary);
+  }
+
+  &.is-light {
+    color: #d97706;
+  }
+
+  &.is-dark {
+    color: var(--color-cyan);
+  }
+}
+
+.theme-icon-pop-enter-active,
+.theme-icon-pop-leave-active {
+  transition: opacity 0.16s ease, transform 0.2s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.theme-icon-pop-enter-from {
+  opacity: 0;
+  transform: scale(0.65) rotate(-25deg);
+}
+
+.theme-icon-pop-leave-to {
+  opacity: 0;
+  transform: scale(0.65) rotate(25deg);
 }
 
 .page-hero {

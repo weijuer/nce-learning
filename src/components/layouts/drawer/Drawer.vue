@@ -15,6 +15,8 @@ export interface drawerProps {
   closeOnClickOverlay?: boolean
   closeOnEscape?: boolean
   showCloseButton?: boolean
+  showHeader?: boolean
+  bodyScroll?: boolean
   zIndex?: number
   transitionDuration?: number
   destroyOnClose?: boolean
@@ -35,6 +37,8 @@ const props = withDefaults(defineProps<drawerProps>(), {
   closeOnClickOverlay: true,
   closeOnEscape: true,
   showCloseButton: true,
+  showHeader: true,
+  bodyScroll: true,
   zIndex: 1000,
   transitionDuration: 300,
   destroyOnClose: false,
@@ -165,8 +169,8 @@ defineExpose({
         @click="handleOverlayClick"
       />
 
-      <div class="w-drawer" :class="[`drawer--${position}`]" :style="drawerStyle">
-        <div class="w-drawer__header">
+      <div class="w-drawer" :class="[`drawer--${position}`, { 'is-fixed-body': !bodyScroll }]" :style="drawerStyle">
+        <div v-if="showHeader" class="w-drawer__header">
           <h3 class="w-drawer-title">
             {{ title }}
           </h3>
@@ -181,7 +185,7 @@ defineExpose({
           </Button>
         </div>
 
-        <div class="w-drawer__content">
+        <div class="w-drawer__content" :class="{ 'no-scroll': !bodyScroll }">
           <slot />
         </div>
 
@@ -200,8 +204,8 @@ defineExpose({
       @click="handleOverlayClick"
     />
 
-    <div class="w-drawer" :class="[`drawer--${position}`]" :style="drawerStyle">
-      <div class="w-drawer__header">
+    <div class="w-drawer" :class="[`drawer--${position}`, { 'is-fixed-body': !bodyScroll }]" :style="drawerStyle">
+      <div v-if="showHeader" class="w-drawer__header">
         <h3 class="w-drawer-title">
           {{ title }}
         </h3>
@@ -217,7 +221,7 @@ defineExpose({
         </Button>
       </div>
 
-      <div class="w-drawer__content">
+      <div class="w-drawer__content" :class="{ 'no-scroll': !bodyScroll }">
         <slot />
       </div>
 

@@ -1,11 +1,34 @@
-import { ref, computed, onUnmounted, shallowRef, reactive } from 'vue'
+import { ref, computed, shallowRef, reactive } from 'vue'
 import type { Ref } from 'vue'
 import { useOPFS } from './useOPFS'
 import { parseBilingualLRC } from '../utils/lrc-parser'
 import { NCE_JSON } from '../utils/nce-data'
 import { summarizeCacheFiles } from '../utils/cache-stats'
 import { createPlaybackSession } from '../utils/playback-session'
+import { formatTime } from '../utils/common'
 import type { LRCLine } from '../types'
+
+interface WindowWithWebkitAudio extends Window {
+  webkitAudioContext?: typeof AudioContext
+}
+
+interface NetworkInformation extends EventTarget {
+  effectiveType?: string
+}
+
+interface NavigatorWithConnection extends Navigator {
+  connection?: NetworkInformation
+}
+
+function concatChunks(chunks: Uint8Array[], totalBytes: number): Uint8Array<ArrayBuffer> {
+  const merged = new Uint8Array(new ArrayBuffer(totalBytes))
+  let writeOffset = 0
+  for (const chunk of chunks) {
+    merged.set(chunk, writeOffset)
+    writeOffset += chunk.length
+  }
+  return merged
+}
 
 export const StreamingPlayerState = {
   IDLE: 'idle',
@@ -28,6 +51,29 @@ export const DownloadStatus = {
 } as const
 
 export type DownloadStatus = (typeof DownloadStatus)[keyof typeof DownloadStatus]
+
+export const PlayMode = {
+  SEQUENTIAL: 'sequential',
+  LIST_LOOP: 'list-loop',
+  SINGLE_LOOP: 'single-loop',
+  SHUFFLE: 'shuffle'
+} as const
+
+export type PlayMode = (typeof PlayMode)[keyof typeof PlayMode]
+
+export const PLAY_MODE_ORDER: PlayMode[] = [
+  PlayMode.SEQUENTIAL,
+  PlayMode.LIST_LOOP,
+  PlayMode.SINGLE_LOOP,
+  PlayMode.SHUFFLE
+]
+
+export const PLAY_MODE_LABELS: Record<PlayMode, string> = {
+  [PlayMode.SEQUENTIAL]: '顺序播放',
+  [PlayMode.LIST_LOOP]: '列表循环',
+  [PlayMode.SINGLE_LOOP]: '单曲循环',
+  [PlayMode.SHUFFLE]: '随机播放'
+}
 
 export interface LessonInfo {
   name: string
@@ -87,6 +133,8 @@ export interface StreamingPlayerReturn {
   volume: Ref<number>
   isMuted: Ref<boolean>
   playbackRate: Ref<number>
+  playMode: Ref<PlayMode>
+  analyserNode: Ref<AnalyserNode | null>
   lrcLines: Ref<LRCLine[]>
   currentLineIndex: Ref<number>
   currentLine: Ref<LRCLine | null>
@@ -111,6 +159,8 @@ export interface StreamingPlayerReturn {
   setVolume: (volume: number) => void
   toggleMute: () => void
   setPlaybackRate: (rate: number) => void
+  setPlayMode: (mode: PlayMode) => void
+  cyclePlayMode: () => PlayMode
   destroy: () => void
   loadLesson: (name: string, version: string) => Promise<void>
   retryLoad: () => void
@@ -118,12 +168,15 @@ export interface StreamingPlayerReturn {
   prevLesson: () => void
   playSentence: (lineIndex: number) => void
   clearCache: () => Promise<void>
+  setCacheMaxSize: (bytes: number) => void
   settings: {
     enableSentenceLoop: boolean
     sentenceLoopCount: number
     continueAfterLoop: boolean
   }
   lyricsContainerRef: Ref<HTMLElement | null>
+  bindScrollPause: (el: HTMLElement | null) => void
+  unbindScrollPause: (el: HTMLElement | null) => void
 }
 
 let playerInstance: StreamingPlayerReturn | null = null
@@ -143,12 +196,13 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
     continueAfterLoop: true,
     bufferThreshold: 5,
     maxBufferSize: 5 * 1024 * 1024,
-    cacheMaxSize: 50 * 1024 * 1024,
+    cacheMaxSize: 500 * 1024 * 1024,
     ...options
   }
 
   const audioContext = shallowRef<AudioContext | null>(null)
   const gainNode = shallowRef<GainNode | null>(null)
+  const analyserNode = shallowRef<AnalyserNode | null>(null)
   const sourceNode = shallowRef<AudioBufferSourceNode | null>(null)
   const audioBuffer = shallowRef<AudioBuffer | null>(null)
 
@@ -177,6 +231,7 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
   const volume = ref(config.volume)
   const isMuted = ref(false)
   const playbackRate = ref(config.playbackRate)
+  const playMode = ref<PlayMode>(config.loop ? PlayMode.LIST_LOOP : PlayMode.SEQUENTIAL)
   const isLoading = ref(false)
   const error = ref('')
   const audioReady = ref(false)
@@ -223,8 +278,12 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
   })
 
   const lyricsContainerRef = ref<HTMLElement | null>(null)
+  let isUserScrollingLyrics = false
+  let isProgrammaticScroll = false
+  let userScrollResumeTimer: ReturnType<typeof setTimeout> | null = null
+  let programmaticScrollTimer: ReturnType<typeof setTimeout> | null = null
 
-  const { cacheFile, readFile, fileExists, deleteFile, listFiles, clearCache: opfsClearCache } = useOPFS()
+  const { cacheFile, readFile, fileExists, listFiles, clearCache: opfsClearCache, terminate: terminateOPFS } = useOPFS()
 
   const currentLine = computed(() =>
     currentLineIndex.value >= 0 ? lrcLines.value[currentLineIndex.value] : null
@@ -235,15 +294,12 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
   const formattedCurrentTime = computed(() => formatTime(currentTime.value))
   const formattedDuration = computed(() => formatTime(duration.value))
 
-  const formatTime = (seconds: number): string => {
-    const mins = Math.floor(seconds / 60)
-    const secs = Math.floor(seconds % 60)
-    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`
-  }
-
   const getContext = (): AudioContext => {
     if (!audioContext.value) {
-      const AudioCtor = window.AudioContext || (window as any).webkitAudioContext
+      const AudioCtor = window.AudioContext || (window as WindowWithWebkitAudio).webkitAudioContext
+      if (!AudioCtor) {
+        throw new Error('当前浏览器不支持 Web Audio API')
+      }
       audioContext.value = new AudioCtor()
     }
     return audioContext.value
@@ -273,27 +329,68 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
   }
 
   const scrollToCurrentLine = async (): Promise<void> => {
+    if (isUserScrollingLyrics) return
     await new Promise(resolve => requestAnimationFrame(resolve))
-    const container = lyricsContainerRef.value || document.body
+    const container = lyricsContainerRef.value
     if (!container) return
 
-    const activeLine = container.querySelector('.lyric-line.active') as HTMLElement
+    const activeLine = container.querySelector('.lyric-line.active') as HTMLElement | null
     if (!activeLine) return
 
+    const containerRect = container.getBoundingClientRect()
     const lineRect = activeLine.getBoundingClientRect()
-    const scrollTop = activeLine.offsetTop - container.offsetHeight / 2 + lineRect.height / 2
+    const delta = lineRect.top - containerRect.top - containerRect.height / 2 + lineRect.height / 2
+    const targetTop = Math.max(0, container.scrollTop + delta)
+
+    if (Math.abs(targetTop - container.scrollTop) < 4) return
+
+    isProgrammaticScroll = true
+    if (programmaticScrollTimer) clearTimeout(programmaticScrollTimer)
+    programmaticScrollTimer = setTimeout(() => {
+      isProgrammaticScroll = false
+    }, 650)
 
     container.scrollTo({
-      top: Math.max(0, scrollTop),
+      top: targetTop,
       behavior: 'smooth'
     })
   }
+
+    const handleUserScrollStart = () => {
+      if (isProgrammaticScroll) return
+      isUserScrollingLyrics = true
+      if (userScrollResumeTimer) {
+        clearTimeout(userScrollResumeTimer)
+      }
+      userScrollResumeTimer = setTimeout(() => {
+        isUserScrollingLyrics = false
+        if (currentLineIndex.value >= 0) {
+          scrollToCurrentLine()
+        }
+      }, 2200)
+    }
+
+    const bindScrollPause = (el: HTMLElement | null) => {
+      if (!el) return
+      el.addEventListener('wheel', handleUserScrollStart, { passive: true })
+      el.addEventListener('touchstart', handleUserScrollStart, { passive: true })
+      el.addEventListener('touchmove', handleUserScrollStart, { passive: true })
+      el.addEventListener('scroll', handleUserScrollStart, { passive: true })
+    }
+
+    const unbindScrollPause = (el: HTMLElement | null) => {
+      if (!el) return
+      el.removeEventListener('wheel', handleUserScrollStart)
+      el.removeEventListener('touchstart', handleUserScrollStart)
+      el.removeEventListener('touchmove', handleUserScrollStart)
+      el.removeEventListener('scroll', handleUserScrollStart)
+    }
 
   const updateCurrentLine = (time: number): void => {
     const idx = lrcLines.value.findLastIndex(line => line.time <= time)
     if (idx !== currentLineIndex.value) {
       currentLineIndex.value = idx
-      if (idx >= 0) {
+      if (idx >= 0 && !isUserScrollingLyrics) {
         scrollToCurrentLine()
       }
     }
@@ -303,7 +400,7 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
     if (!audioContext.value || !isPlaying.value) return
 
     const now = audioContext.value.currentTime
-    const elapsed = now - startTime + offset
+    const elapsed = (now - startTime) * playbackRate.value + offset
     currentTime.value = Math.min(elapsed, duration.value)
 
     updateCurrentLine(currentTime.value)
@@ -338,14 +435,25 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
   }
 
   const scheduleNextBufferCheck = (generation = playbackSession.current): void => {
-    if (!playbackSession.isCurrent(generation) || !isPlaying.value || isStreamComplete) return
+    if (!playbackSession.isCurrent(generation) || isStreamComplete) return
+    if (!isPlaying.value && !isBuffering.value) return
 
     const bufferAhead = bufferedUntilTime - currentTime.value
-    
+
     if (bufferAhead < config.bufferThreshold && !isBuffering.value) {
       isBuffering.value = true
       state.value = StreamingPlayerState.BUFFERING
-      pause()
+      if (audioContext.value && isPlaying.value) {
+        const elapsed = (audioContext.value.currentTime - startTime) * playbackRate.value + offset
+        offset = Math.min(elapsed, duration.value)
+        currentTime.value = offset
+      }
+      stopCurrentSource(false)
+      isPlaying.value = false
+      if (animationId) {
+        cancelAnimationFrame(animationId)
+        animationId = null
+      }
     }
 
     if (bufferAhead >= config.bufferThreshold && isBuffering.value) {
@@ -481,11 +589,8 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
         const newOffset = startOffset + segmentDuration
         if (newOffset < duration.value) {
           schedulePlayFrom(newOffset)
-        } else if (config.loop) {
-          seek(0)
         } else {
-          isPlaying.value = false
-          state.value = StreamingPlayerState.ENDED
+          handleTrackEnded()
         }
       }
     }
@@ -591,7 +696,7 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
   const pause = (): void => {
     if (!audioContext.value || !isPlaying.value) return
 
-    const elapsed = audioContext.value.currentTime - startTime + offset
+    const elapsed = (audioContext.value.currentTime - startTime) * playbackRate.value + offset
     offset = Math.min(elapsed, duration.value)
     currentTime.value = offset
 
@@ -660,10 +765,60 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
   }
 
   const setPlaybackRate = (rate: number): void => {
+    if (audioContext.value && isPlaying.value) {
+      const now = audioContext.value.currentTime
+      offset = Math.min((now - startTime) * playbackRate.value + offset, duration.value)
+      startTime = now
+      currentTime.value = offset
+    }
     playbackRate.value = rate
     if (sourceNode.value) {
       sourceNode.value.playbackRate.value = rate
     }
+  }
+
+  const setPlayMode = (mode: PlayMode): void => {
+    playMode.value = mode
+  }
+
+  const cyclePlayMode = (): PlayMode => {
+    const idx = PLAY_MODE_ORDER.indexOf(playMode.value)
+    const next = PLAY_MODE_ORDER[(idx + 1) % PLAY_MODE_ORDER.length]
+    playMode.value = next
+    return next
+  }
+
+  const handleTrackEnded = (): void => {
+    const lessons = getBookLessons(currentVersion)
+    const currentIndex = lessons.findIndex(lesson => lesson.fileName === currentLessonName)
+
+    if (playMode.value === PlayMode.SINGLE_LOOP) {
+      seek(0)
+      return
+    }
+
+    if (playMode.value === PlayMode.SHUFFLE && lessons.length > 1) {
+      let randomIndex = currentIndex
+      while (randomIndex === currentIndex) {
+        randomIndex = Math.floor(Math.random() * lessons.length)
+      }
+      loadLesson(lessons[randomIndex].fileName, currentVersion)
+      return
+    }
+
+    if (playMode.value === PlayMode.LIST_LOOP && lessons.length > 0) {
+      const nextIndex = currentIndex >= 0 ? (currentIndex + 1) % lessons.length : 0
+      loadLesson(lessons[nextIndex].fileName, currentVersion)
+      return
+    }
+
+    if (playMode.value === PlayMode.SEQUENTIAL && currentIndex >= 0 && currentIndex < lessons.length - 1) {
+      loadLesson(lessons[currentIndex + 1].fileName, currentVersion)
+      return
+    }
+
+    isPlaying.value = false
+    state.value = StreamingPlayerState.ENDED
   }
 
   const playSentence = (lineIndex: number): void => {
@@ -703,9 +858,18 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
   const fetchWithRetry = async (
     url: string,
     options: RequestInit = {},
-    retries: number = config.maxRetries
+    retries: number = config.maxRetries,
+    externalSignal?: AbortSignal
   ): Promise<Response> => {
     const controller = new AbortController()
+    const onExternalAbort = () => controller.abort(externalSignal?.reason)
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        controller.abort(externalSignal.reason)
+      } else {
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true })
+      }
+    }
     const timeoutId = setTimeout(() => controller.abort(), config.timeout)
 
     try {
@@ -720,26 +884,28 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
 
       return response
     } catch (err) {
-      clearTimeout(timeoutId)
-
+      if (externalSignal?.aborted) {
+        throw err
+      }
       if (retries > 0) {
         await new Promise(resolve => setTimeout(resolve, config.retryDelay))
-        return fetchWithRetry(url, options, retries - 1)
+        return fetchWithRetry(url, options, retries - 1, externalSignal)
       }
 
       throw err
     } finally {
       clearTimeout(timeoutId)
+      externalSignal?.removeEventListener('abort', onExternalAbort)
     }
   }
 
-  const downloadLRC = async (url: string, fileName: string): Promise<void> => {
+  const downloadLRC = async (url: string, fileName: string, signal?: AbortSignal): Promise<ArrayBuffer> => {
     console.log('[useStreamingPlayer] downloadLRC started:', { url, fileName })
-    
+
     try {
       const exists = await fileExists(fileName)
       console.log('[useStreamingPlayer] LRC file exists in cache:', exists)
-      
+
       if (exists) {
         const buffer = await readFile(fileName)
         lrcDownloadProgress.value = {
@@ -751,7 +917,7 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
           retryCount: 0
         }
         console.log('[useStreamingPlayer] LRC file found in cache')
-        return
+        return buffer
       }
     } catch (cacheError) {
       console.error('[useStreamingPlayer] Error checking LRC cache:', cacheError)
@@ -768,23 +934,30 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
 
     try {
       console.log('[useStreamingPlayer] Fetching LRC from network:', url)
-      const response = await fetchWithRetry(url)
+      const response = await fetchWithRetry(url, {}, config.maxRetries, signal)
       const text = await response.text()
-      const buffer = new TextEncoder().encode(text).buffer
-      
+      const encoded = new TextEncoder().encode(text)
+      const bufferForCache = encoded.buffer.slice(0)
+      const bufferForReturn = encoded.buffer.slice(0)
+
       console.log('[useStreamingPlayer] Caching LRC file:', fileName)
-      await cacheFile(fileName, buffer)
-      console.log('[useStreamingPlayer] LRC file cached successfully')
+      try {
+        await cacheFile(fileName, bufferForCache)
+        console.log('[useStreamingPlayer] LRC file cached successfully')
+      } catch (cacheErr) {
+        console.warn('[useStreamingPlayer] Failed to cache LRC file:', cacheErr)
+      }
 
       lrcDownloadProgress.value = {
         status: DownloadStatus.COMPLETED,
         progress: 100,
-        downloadedBytes: buffer.byteLength,
-        totalBytes: buffer.byteLength,
+        downloadedBytes: bufferForReturn.byteLength,
+        totalBytes: bufferForReturn.byteLength,
         fileName,
         retryCount: 0
       }
       console.log('[useStreamingPlayer] downloadLRC completed successfully')
+      return bufferForReturn
     } catch (err) {
       console.error('[useStreamingPlayer] downloadLRC failed:', err)
       lrcDownloadProgress.value = {
@@ -800,24 +973,26 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
     }
   }
 
-  const streamAudio = async (url: string, fileName: string): Promise<void> => {
+  const streamAudio = async (url: string, fileName: string, signal?: AbortSignal): Promise<void> => {
     console.log('[useStreamingPlayer] streamAudio started:', { url, fileName })
     await ensureContextRunning()
-    
+
     try {
       console.log('[useStreamingPlayer] Checking if file exists in cache:', fileName)
       const exists = await fileExists(fileName)
       console.log('[useStreamingPlayer] File exists in cache:', exists)
-      
+
       if (exists) {
         console.log('[useStreamingPlayer] Reading file from cache:', fileName)
         const buffer = await readFile(fileName)
+        if (signal?.aborted) return
         console.log('[useStreamingPlayer] File read from cache, size:', buffer.byteLength)
-        
+
         console.log('[useStreamingPlayer] Decoding audio data...')
         audioBuffer.value = await getContext().decodeAudioData(buffer)
+        if (signal?.aborted) return
         console.log('[useStreamingPlayer] Audio data decoded, duration:', audioBuffer.value.duration)
-        
+
         duration.value = audioBuffer.value.duration
         bufferedUntilTime = duration.value
         isStreamComplete = true
@@ -832,7 +1007,7 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
           retryCount: 0
         }
         await updateCacheStats()
-        
+
         console.log('[useStreamingPlayer] streamAudio completed from cache')
         return
       }
@@ -850,13 +1025,14 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
       retryCount: 0
     }
 
+    const progressiveDecodeStep = 256 * 1024
     let retries = config.maxRetries
     let lastError: Error | null = null
 
     while (retries >= 0) {
       try {
-        const response = await fetchWithRetry(url)
-        
+        const response = await fetchWithRetry(url, {}, config.maxRetries, signal)
+
         const contentLength = response.headers.get('content-length')
         const totalBytes = contentLength ? parseInt(contentLength, 10) : 0
         mp3DownloadProgress.value.totalBytes = totalBytes
@@ -873,14 +1049,17 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
 
         downloadBuffer = []
         totalDownloadedBytes = 0
-
-        let cachedChunks: Uint8Array[] = []
-        let cacheBytes = 0
-        const cacheThreshold = 1024 * 1024
+        let lastDecodedBytes = 0
 
         while (true) {
+          if (signal?.aborted) {
+            await streamReader.cancel()
+            streamReader = null
+            return
+          }
+
           const { done, value } = await streamReader.read()
-          
+
           if (done) {
             isStreamComplete = true
             console.log('[useStreamingPlayer] Stream complete, total downloaded:', totalDownloadedBytes)
@@ -890,96 +1069,63 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
           downloadBuffer.push(value)
           totalDownloadedBytes += value.length
 
-          cachedChunks.push(value)
-          cacheBytes += value.length
-
-          if (cacheBytes >= cacheThreshold) {
-            console.log('[useStreamingPlayer] Cache threshold reached, writing partial cache:', cacheBytes)
-            const totalCacheBuffer = new Uint8Array(cacheBytes)
-            let offset = 0
-            for (const chunk of cachedChunks) {
-              totalCacheBuffer.set(chunk, offset)
-              offset += chunk.length
-            }
-            
-            const cacheData = totalCacheBuffer.buffer.slice(0)
-            console.log('[useStreamingPlayer] Caching partial file, size:', cacheData.byteLength)
-            await cacheFile(`${fileName}.partial`, cacheData)
-            console.log('[useStreamingPlayer] Partial cache written successfully')
-            cachedChunks = []
-            cacheBytes = 0
-          }
-
           mp3DownloadProgress.value.downloadedBytes = totalDownloadedBytes
           mp3DownloadProgress.value.progress = totalBytes
             ? Math.round((totalDownloadedBytes / totalBytes) * 100)
             : Math.min(99, (totalDownloadedBytes / 1024 / 1024) * 10)
 
-          const totalBuffer = new Uint8Array(totalDownloadedBytes)
-          let bufOffset = 0
-          for (const chunk of downloadBuffer) {
-            totalBuffer.set(chunk, bufOffset)
-            bufOffset += chunk.length
-          }
+          if (totalDownloadedBytes - lastDecodedBytes >= progressiveDecodeStep) {
+            lastDecodedBytes = totalDownloadedBytes
+            const totalBuffer = concatChunks(downloadBuffer, totalDownloadedBytes)
 
-          try {
-            audioBuffer.value = await getContext().decodeAudioData(totalBuffer.buffer.slice(0))
-            bufferedUntilTime = audioBuffer.value.duration * (totalDownloadedBytes / (totalBytes || totalDownloadedBytes))
-            bufferProgress.value = (totalDownloadedBytes / (totalBytes || totalDownloadedBytes)) * 100
+            try {
+              const decoded = await getContext().decodeAudioData(totalBuffer.buffer.slice(0))
+              if (signal?.aborted) return
+              audioBuffer.value = decoded
+              const ratio = totalDownloadedBytes / (totalBytes || totalDownloadedBytes)
+              bufferedUntilTime = decoded.duration * ratio
+              bufferProgress.value = ratio * 100
 
-            if (!audioReady.value && bufferedUntilTime >= config.bufferThreshold) {
-              audioReady.value = true
-              state.value = StreamingPlayerState.IDLE
-              isLoading.value = false
-              console.log('[useStreamingPlayer] Audio ready, triggering autoplay')
+              if (!audioReady.value && bufferedUntilTime >= config.bufferThreshold) {
+                audioReady.value = true
+                state.value = StreamingPlayerState.IDLE
+                isLoading.value = false
+                console.log('[useStreamingPlayer] Audio ready, triggering autoplay')
 
-              if (config.autoplay) {
-                play(0)
+                if (config.autoplay) {
+                  play(0)
+                }
               }
+            } catch (e) {
+              console.warn('[useStreamingPlayer] decodeAudioData failed:', e)
             }
-          } catch (e) {
-            console.warn('[useStreamingPlayer] decodeAudioData failed:', e)
           }
         }
 
-        console.log('[useStreamingPlayer] Stream ended, processing final cache')
-        
-        if (cachedChunks.length > 0) {
-          console.log('[useStreamingPlayer] Writing remaining cached chunks:', cacheBytes)
-          const remainingBuffer = new Uint8Array(cacheBytes)
-          let remOffset = 0
-          for (const chunk of cachedChunks) {
-            remainingBuffer.set(chunk, remOffset)
-            remOffset += chunk.length
-          }
-          await cacheFile(`${fileName}.partial`, remainingBuffer.buffer.slice(0))
-        }
+        streamReader = null
+        if (signal?.aborted) return
 
-        const finalBuffer = new Uint8Array(totalDownloadedBytes)
-        let finalOffset = 0
-        for (const chunk of downloadBuffer) {
-          finalBuffer.set(chunk, finalOffset)
-          finalOffset += chunk.length
-        }
-
-        const finalData = finalBuffer.buffer.slice(0)
-        console.log('[useStreamingPlayer] Caching final file, size:', finalData.byteLength)
-        await cacheFile(fileName, finalData)
-        console.log('[useStreamingPlayer] Final file cached successfully')
-        
-        if (cachedChunks.length > 0) {
-          console.log('[useStreamingPlayer] Cleaning up partial cache')
-          try {
-            await deleteFile(`${fileName}.partial`)
-            console.log('[useStreamingPlayer] Partial cache deleted')
-          } catch (e) {
-            console.warn('[useStreamingPlayer] Failed to delete partial cache:', e)
-          }
-        }
+        const finalBuffer = concatChunks(downloadBuffer, totalDownloadedBytes)
+        const finalDecodeBuffer = finalBuffer.buffer.slice(0)
+        const finalCacheBuffer = finalBuffer.buffer.slice(0)
 
         try {
-          await deleteFile(`${fileName}.partial`)
-        } catch {}
+          const decoded = await getContext().decodeAudioData(finalDecodeBuffer)
+          if (signal?.aborted) return
+          audioBuffer.value = decoded
+          duration.value = decoded.duration
+          bufferedUntilTime = decoded.duration
+        } catch (e) {
+          console.warn('[useStreamingPlayer] Final decodeAudioData failed:', e)
+        }
+
+        console.log('[useStreamingPlayer] Caching final file, size:', finalCacheBuffer.byteLength)
+        try {
+          await cacheFile(fileName, finalCacheBuffer)
+          console.log('[useStreamingPlayer] Final file cached successfully')
+        } catch (cacheErr) {
+          console.warn('[useStreamingPlayer] Failed to cache final file:', cacheErr)
+        }
 
         mp3DownloadProgress.value = {
           status: DownloadStatus.COMPLETED,
@@ -995,6 +1141,7 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
 
         return
       } catch (err) {
+        if (signal?.aborted) return
         lastError = err instanceof Error ? err : new Error('下载失败')
         retries--
 
@@ -1029,9 +1176,11 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
     throw lastError || new Error('下载失败')
   }
 
+  const getBookLessons = (version: string) => NCE_JSON[version] || []
+
   const loadLesson = async (name: string, version: string) => {
     console.log('[useStreamingPlayer] loadLesson started:', { name, version })
-    
+
     // 彻底清理旧资源，防止残留状态干扰
     if (isPlaying.value) {
       pause()
@@ -1044,7 +1193,9 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
       console.log('[useStreamingPlayer] Aborting previous load')
       abortController.abort()
     }
-    abortController = new AbortController()
+    const localAbortController = new AbortController()
+    abortController = localAbortController
+    const { signal } = localAbortController
 
     try {
       state.value = StreamingPlayerState.LOADING
@@ -1075,29 +1226,41 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
       }
 
       console.log('[useStreamingPlayer] Starting LRC download:', urls.lrc)
-      await downloadLRC(urls.lrc, files.lrc)
+      const lrcBuffer = await downloadLRC(urls.lrc, files.lrc, signal)
+      if (signal.aborted) return
 
-      console.log('[useStreamingPlayer] Reading LRC file:', files.lrc)
-      const lrcBuffer = await readFile(files.lrc)
       const lrcText = new TextDecoder('utf-8').decode(lrcBuffer)
       lrcLines.value = parseBilingualLRC(lrcText)
       console.log('[useStreamingPlayer] LRC parsed, lines count:', lrcLines.value.length)
 
       const ctx = getContext()
-      gainNode.value = ctx.createGain()
-      gainNode.value.connect(ctx.destination)
-      gainNode.value.gain.value = isMuted.value ? 0 : volume.value
+      if (gainNode.value) {
+        gainNode.value.disconnect()
+      }
+      if (analyserNode.value) {
+        analyserNode.value.disconnect()
+      }
+      const nextGain = ctx.createGain()
+      const nextAnalyser = ctx.createAnalyser()
+      nextAnalyser.fftSize = 64
+      nextAnalyser.smoothingTimeConstant = 0.78
+      nextGain.gain.value = isMuted.value ? 0 : volume.value
+      nextGain.connect(nextAnalyser)
+      nextAnalyser.connect(ctx.destination)
+      gainNode.value = nextGain
+      analyserNode.value = nextAnalyser
 
       console.log('[useStreamingPlayer] Starting audio stream:', urls.mp3)
-      await streamAudio(urls.mp3, files.mp3)
+      await streamAudio(urls.mp3, files.mp3, signal)
+      if (signal.aborted) return
 
-      if (!isStreamComplete && audioBuffer.value) {
-        duration.value = audioBuffer.value.duration * (mp3DownloadProgress.value.totalBytes ? 
-          mp3DownloadProgress.value.downloadedBytes / mp3DownloadProgress.value.totalBytes : 1)
+      const decodedBuffer = audioBuffer.value as AudioBuffer | null
+      if (!isStreamComplete && decodedBuffer) {
+        const ratio = mp3DownloadProgress.value.totalBytes
+          ? mp3DownloadProgress.value.downloadedBytes / mp3DownloadProgress.value.totalBytes
+          : 1
+        duration.value = decodedBuffer.duration * ratio
       }
-
-      const lessonMatch = name.match(/(\d+)－/)
-      const lessonNum = lessonMatch ? parseInt(lessonMatch[1]) : 0
 
       currentLesson.value = {
         name,
@@ -1106,17 +1269,11 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
         albumName: version,
         duration: duration.value
       }
-      
-      hasPrevLesson.value = lessonNum > 1
-      
-      const currentBookLessons = NCE_JSON[version] || []
-      const maxLessonNum = currentBookLessons.length > 0 
-        ? Math.max(...currentBookLessons.map(lesson => {
-            const match = lesson.fileName.match(/^(\d+)/)
-            return match ? parseInt(match[1]) : 0
-          }))
-        : 0
-      hasNextLesson.value = lessonNum > 0 && lessonNum < maxLessonNum
+
+      const currentBookLessons = getBookLessons(version)
+      const currentIndex = currentBookLessons.findIndex(lesson => lesson.fileName === name)
+      hasPrevLesson.value = currentIndex > 0
+      hasNextLesson.value = currentIndex >= 0 && currentIndex < currentBookLessons.length - 1
 
       offset = 0
       currentTime.value = 0
@@ -1130,14 +1287,17 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
 
       console.log('[useStreamingPlayer] loadLesson completed successfully')
     } catch (err) {
+      if (signal.aborted) return
       console.error('[useStreamingPlayer] loadLesson failed:', err)
       state.value = StreamingPlayerState.ERROR
       error.value = err instanceof Error ? err.message : '未知错误'
       throw err
     } finally {
-      isLoading.value = false
-      console.log('[useStreamingPlayer] loadLesson finished, isLoading:', isLoading.value, 'state:', state.value)
-      abortController = null
+      if (abortController === localAbortController) {
+        isLoading.value = false
+        console.log('[useStreamingPlayer] loadLesson finished, isLoading:', isLoading.value, 'state:', state.value)
+        abortController = null
+      }
     }
   }
 
@@ -1150,26 +1310,20 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
   const nextLesson = (): void => {
     if (!currentLessonName) return
 
-    const lessonMatch = currentLessonName.match(/(\d+)－/)
-    if (lessonMatch) {
-      const currentNum = parseInt(lessonMatch[1])
-      const nextNum = currentNum + 1
-      const nextName = currentLessonName.replace(/^\d+/, nextNum.toString())
-      loadLesson(nextName, currentVersion)
+    const lessons = getBookLessons(currentVersion)
+    const currentIndex = lessons.findIndex(lesson => lesson.fileName === currentLessonName)
+    if (currentIndex >= 0 && currentIndex < lessons.length - 1) {
+      loadLesson(lessons[currentIndex + 1].fileName, currentVersion)
     }
   }
 
   const prevLesson = (): void => {
     if (!currentLessonName) return
 
-    const lessonMatch = currentLessonName.match(/(\d+)－/)
-    if (lessonMatch) {
-      const currentNum = parseInt(lessonMatch[1])
-      if (currentNum > 1) {
-        const prevNum = currentNum - 1
-        const prevName = currentLessonName.replace(/^\d+/, prevNum.toString())
-        loadLesson(prevName, currentVersion)
-      }
+    const lessons = getBookLessons(currentVersion)
+    const currentIndex = lessons.findIndex(lesson => lesson.fileName === currentLessonName)
+    if (currentIndex > 0) {
+      loadLesson(lessons[currentIndex - 1].fileName, currentVersion)
     }
   }
 
@@ -1198,54 +1352,97 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
     }
   }
 
+  const setCacheMaxSize = (bytes: number): void => {
+    config.cacheMaxSize = bytes
+    cacheStats.value = {
+      ...cacheStats.value,
+      maxSize: bytes
+    }
+  }
+
+  const slowTypes = ['slow-2g', '2g', '3g']
+  let networkConnection: NetworkInformation | null = null
+
+  const handleConnectionChange = (): void => {
+    const effectiveType = networkConnection?.effectiveType ?? ''
+    isSlowNetwork.value = slowTypes.includes(effectiveType)
+  }
+
+  const handleOnline = (): void => {
+    isOnline.value = true
+  }
+
+  const handleOffline = (): void => {
+    isOnline.value = false
+  }
+
   const checkNetworkStatus = (): void => {
     isOnline.value = navigator.onLine
 
-    if ('connection' in navigator) {
-      const connection = (navigator as any).connection
-      const slowTypes = ['slow-2g', '2g', '3g']
-      isSlowNetwork.value = slowTypes.includes(connection.effectiveType)
-
-      connection.addEventListener('change', () => {
-        isSlowNetwork.value = slowTypes.includes(connection.effectiveType)
-      })
+    const nav = navigator as NavigatorWithConnection
+    if (nav.connection) {
+      networkConnection = nav.connection
+      handleConnectionChange()
+      networkConnection.addEventListener('change', handleConnectionChange)
     }
   }
 
   const destroy = (): void => {
     if (isPlaying.value) pause()
-    if (animationId) cancelAnimationFrame(animationId)
-    if (bufferCheckTimer) clearTimeout(bufferCheckTimer)
+    if (animationId) {
+      cancelAnimationFrame(animationId)
+      animationId = null
+    }
+    if (bufferCheckTimer) {
+      clearTimeout(bufferCheckTimer)
+      bufferCheckTimer = null
+    }
     if (sourceNode.value) stopCurrentSource()
+    if (gainNode.value) {
+      gainNode.value.disconnect()
+      gainNode.value = null
+    }
+    if (analyserNode.value) {
+      analyserNode.value.disconnect()
+      analyserNode.value = null
+    }
     if (streamReader) {
       streamReader.cancel()
       streamReader = null
     }
     if (audioContext.value) {
       audioContext.value.close()
+      audioContext.value = null
     }
     if (abortController) {
       abortController.abort()
+      abortController = null
     }
     if (pendingRetry) {
       clearTimeout(pendingRetry)
+      pendingRetry = null
     }
+    if (userScrollResumeTimer) {
+      clearTimeout(userScrollResumeTimer)
+      userScrollResumeTimer = null
+    }
+    if (programmaticScrollTimer) {
+      clearTimeout(programmaticScrollTimer)
+      programmaticScrollTimer = null
+    }
+    unbindScrollPause(lyricsContainerRef.value)
+    terminateOPFS()
+    window.removeEventListener('online', handleOnline)
+    window.removeEventListener('offline', handleOffline)
+    networkConnection?.removeEventListener('change', handleConnectionChange)
+    networkConnection = null
+    playerInstance = null
   }
 
   checkNetworkStatus()
 
-  window.addEventListener('online', () => {
-    isOnline.value = true
-  })
-
-  window.addEventListener('offline', () => {
-    isOnline.value = false
-  })
-
-  onUnmounted(() => {
-    window.removeEventListener('online', () => {})
-    window.removeEventListener('offline', () => {})
-  })
+  window.addEventListener('online', handleOnline)
+  window.addEventListener('offline', handleOffline)
 
   return {
     state,
@@ -1258,6 +1455,8 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
     volume,
     isMuted,
     playbackRate,
+    playMode,
+    analyserNode,
     lrcLines,
     currentLineIndex,
     currentLine,
@@ -1282,6 +1481,8 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
     setVolume,
     toggleMute,
     setPlaybackRate,
+    setPlayMode,
+    cyclePlayMode,
     destroy,
     loadLesson,
     retryLoad,
@@ -1289,8 +1490,11 @@ function createStreamingPlayer(options: PlayerOptions): StreamingPlayerReturn {
     prevLesson,
     playSentence,
     clearCache,
+    setCacheMaxSize,
     settings,
-    lyricsContainerRef
+    lyricsContainerRef,
+    bindScrollPause,
+    unbindScrollPause
   }
 }
 

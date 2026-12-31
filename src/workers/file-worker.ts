@@ -96,7 +96,7 @@ ctx.onmessage = async (e: MessageEvent) => {
         const fileHandle = await root.getFileHandle(path);
         const file = await fileHandle.getFile();
         const buffer = await file.arrayBuffer();
-        ctx.postMessage({ type: "file_data", payload: { path, buffer, requestId } });
+        ctx.postMessage({ type: "file_data", payload: { path, buffer, requestId } }, [buffer]);
       });
     } else if (type === "check_exists") {
       const { path, requestId } = payload;
@@ -153,7 +153,8 @@ ctx.onmessage = async (e: MessageEvent) => {
       }
       ctx.postMessage({ type: "clear_cache_complete", payload: { deletedFiles, requestId } });
     }
-  } catch (error: any) {
-    ctx.postMessage({ type: "error", payload: { message: error.message, requestId: payload?.requestId } });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    ctx.postMessage({ type: "error", payload: { message, requestId: payload?.requestId } });
   }
 };

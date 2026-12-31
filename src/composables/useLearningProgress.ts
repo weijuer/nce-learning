@@ -1,6 +1,6 @@
 import { computed, ref } from 'vue'
 
-export type LearningMode = 'shadowing' | 'reading' | 'listening' | 'dictation'
+export type LearningMode = 'shadowing' | 'reading' | 'listening' | 'dictation' | 'vocab'
 
 export interface LessonProgress {
   key: string
@@ -21,6 +21,7 @@ export interface LearningSettings {
   preferredLevel: string
   preferredTheme: string
   dailyGoalMinutes: number
+  cacheMaxSizeMB: number
   syncEnabled: boolean
   deviceName: string
 }
@@ -32,6 +33,7 @@ const defaultSettings: LearningSettings = {
   preferredLevel: 'all',
   preferredTheme: 'all',
   dailyGoalMinutes: 20,
+  cacheMaxSizeMB: 500,
   syncEnabled: false,
   deviceName: 'This device'
 }
@@ -45,7 +47,8 @@ const getLessonKey = (version: string, name: string) => `${version}/${name}`
 const safeParse = <T>(value: string | null, fallback: T): T => {
   if (!value) return fallback
   try {
-    return JSON.parse(value) as T
+    const parsed = JSON.parse(value)
+    return parsed && typeof parsed === 'object' ? (parsed as T) : fallback
   } catch {
     return fallback
   }
@@ -198,9 +201,20 @@ export function useLearningProgress() {
     persist()
   }
 
+  const clearAllCachedFlags = () => {
+    hydrate()
+    const nextMap: Record<string, LessonProgress> = {}
+    for (const [key, item] of Object.entries(progressMap.value)) {
+      nextMap[key] = item.cached ? { ...item, cached: false } : item
+    }
+    progressMap.value = nextMap
+    persist()
+  }
+
   return {
     allProgress,
     averagePronunciationScore,
+    clearAllCachedFlags,
     completedLessonCount,
     getProgress,
     markLineComplete,

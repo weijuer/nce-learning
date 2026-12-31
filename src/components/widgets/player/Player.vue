@@ -1,5 +1,5 @@
 <template>
-  <div class="player-container" :class="{ 'is-loading': isLoading, 'is-buffering': isBuffering }">
+  <div class="player-container" :class="{ 'is-loading': isLoading, 'is-buffering': isBuffering, 'is-embedded': props.embedded }">
     <!-- 网络状态提示 -->
     <div v-if="!isOnline" class="network-warning offline">
       <span class="warning-icon">⚠️</span>
@@ -18,7 +18,7 @@
         </div>
         <div class="loading-text">
           <h3>Loading Resources</h3>
-          <p>Loading [{{ props.name }}]...</p>
+          <p>Loading [{{ displayName }}]...</p>
         </div>
 
         <div class="download-progress-container">
@@ -76,185 +76,314 @@
 
     <!-- 主内容区域 -->
     <div v-if="!isLoading && !error" class="player-content">
-      <!-- 顶部工具栏 -->
+      <!-- 顶部工具栏：仅展示课程身份、状态、进度与设置 -->
       <div class="top-bar">
-        <button class="nav-btn" @click="prevLesson" :disabled="!hasPrevLesson" title="上一课">
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            width="20"
-            height="20"
-            viewBox="0 0 24 24"
-            fill="currentColor"
-          >
-            <polygon points="19 20 9 12 19 4 19 20"></polygon>
-            <rect x="5" y="4" width="3" height="16"></rect>
-          </svg>
-        </button>
         <div class="lesson-info">
-          <span class="lesson-badge">{{ props.version }}</span>
-          <span class="lesson-title">{{ props.name }}</span>
+          <div class="lesson-info__meta">
+            <span class="lesson-badge">{{ displayVersion }}</span>
+            <span class="lesson-status-dot" :class="{ online: mp3DownloadProgress.status === 'completed' }">{{ resourceStatusText }}</span>
+          </div>
+          <span class="lesson-title">{{ lessonTitle }}</span>
         </div>
-        <button class="nav-btn" @click="nextLesson" :disabled="!hasNextLesson" title="下一课">
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            width="20"
-            height="20"
-            viewBox="0 0 24 24"
-            fill="currentColor"
+
+        <div class="top-bar__right">
+          <div
+            class="top-progress-ring"
+            :style="{ '--progress-deg': `${Math.round(lineCompletionPercent * 3.6)}deg` }"
+            :title="`学习进度 ${lineCompletionPercent}%`"
           >
-            <polygon points="5 4 15 12 5 20 5 4"></polygon>
-            <rect x="16" y="4" width="3" height="16"></rect>
-          </svg>
-        </button>
+            <div class="top-progress-ring__inner">
+              <strong>{{ lineCompletionPercent }}%</strong>
+            </div>
+          </div>
+          <button
+            type="button"
+            class="nav-btn settings-icon-btn"
+            @click="showSettings = true"
+            aria-label="播放器设置"
+            title="播放器设置"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+            </svg>
+          </button>
+          <button
+            v-if="props.embedded"
+            type="button"
+            class="nav-btn close-sheet-btn"
+            @click="emit('close')"
+            aria-label="收起播放器"
+            title="收起播放器"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </button>
+        </div>
       </div>
 
       <section class="learning-mode-bar" aria-label="学习模式">
-        <button
-          v-for="mode in learningModes"
-          :key="mode.id"
-          type="button"
-          class="mode-tab"
-          :class="{ active: studyMode === mode.id }"
-          @click="studyMode = mode.id"
-        >
-          <span>{{ mode.label }}</span>
-          <small>{{ mode.description }}</small>
-        </button>
+        <div class="mode-segmented" role="tablist" aria-label="学习模式切换">
+          <button
+            v-for="mode in learningModes"
+            :key="mode.id"
+            type="button"
+            role="tab"
+            :aria-selected="studyMode === mode.id"
+            class="mode-tab"
+            :class="{ active: studyMode === mode.id }"
+            @click="studyMode = mode.id"
+          >
+            <span>{{ mode.label }}</span>
+            <small>{{ mode.description }}</small>
+          </button>
+        </div>
       </section>
 
       <!-- 播放器布局 -->
       <div class="player-layout">
-        <div class="layout-sidebar">
-          <div class="album-panel" @click="handleCoverClick">
-            <div class="album-cover">
-              <div class="cover-inner">
-                <svg viewBox="0 0 100 100" class="music-icon">
-                  <circle cx="50" cy="50" r="45" fill="url(#playerGradient)" />
-                  <path
-                    d="M35 35 L35 65 M45 35 L45 60 M55 35 L55 70 M65 35 L65 55"
-                    stroke="white"
-                    stroke-width="3"
-                    stroke-linecap="round"
-                    fill="none"
-                  />
-                  <defs>
-                    <radialGradient id="playerGradient" cx="50%" cy="50%" r="50%">
-                      <stop offset="0%" :style="`stop-color: var(--color-primary)`" />
-                      <stop offset="100%" :style="`stop-color: var(--color-secondary)`" />
-                    </radialGradient>
-                  </defs>
-                </svg>
-                <div class="play-overlay" :class="{ visible: !isPlaying }">
-                  <svg width="40" height="40" viewBox="0 0 24 24" fill="white">
-                    <path d="M8 5v14l11-7z" />
-                  </svg>
-                </div>
-                <!-- 播放状态指示 -->
-                <div v-if="isPlaying" class="playing-indicator">
-                  <span class="playing-dot"></span>
-                  <span class="playing-dot"></span>
-                  <span class="playing-dot"></span>
-                </div>
-              </div>
+        <aside class="layout-sidebar">
+          <div class="album-panel">
+            <div
+              class="album-cover"
+              @click="handleCoverClick"
+              role="button"
+              tabindex="0"
+              :aria-label="isPlaying ? '暂停播放' : '开始播放'"
+              @keydown.enter.prevent="handleCoverClick"
+              @keydown.space.prevent="handleCoverClick"
+            >
+              <SoundVisualizer :is-playing="isPlaying" :mode="currentVizMode" :analyser="analyserNode" />
             </div>
             <div class="album-meta">
-              <span class="album-version">{{ props.version }}</span>
-              <span class="album-title">{{ props.name }}</span>
+              <span class="album-version">{{ displayVersion }}</span>
+              <span class="album-title">{{ lessonTitle }}</span>
+            </div>
+            <div class="viz-switcher" aria-label="音波效果切换">
+              <button
+                v-for="opt in vizOptions"
+                :key="opt.id"
+                type="button"
+                class="viz-pill"
+                :class="{ active: currentVizMode === opt.id }"
+                :title="opt.label"
+                @click="selectVizMode(opt.id)"
+              >
+                {{ opt.label }}
+              </button>
+              <button
+                type="button"
+                class="viz-pill"
+                title="随机切换音波效果"
+                @click="randomizeVizMode"
+              >
+                随机
+              </button>
             </div>
           </div>
-
-          <!-- 设置按钮 -->
-          <button class="settings-btn" @click="showSettings = true">
-            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <circle cx="12" cy="12" r="3"></circle>
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-            </svg>
-            <span>设置</span>
-          </button>
 
           <div class="progress-panel">
-            <h3 class="panel-title">学习进度</h3>
-            <div class="study-ring">
-              <strong>{{ lineCompletionPercent }}%</strong>
-              <span>逐句完成</span>
+            <div
+              class="study-ring"
+              :style="{ '--progress-deg': `${Math.round(lineCompletionPercent * 3.6)}deg` }"
+            >
+              <div class="study-ring__inner">
+                <strong>{{ lineCompletionPercent }}%</strong>
+                <span>进度</span>
+              </div>
             </div>
-            <div class="cache-item">
-              <span class="cache-label">跟读最近得分:</span>
-              <span class="cache-value">{{ lastPronunciationScore || '--' }}</span>
-            </div>
-            <div class="cache-item">
-              <span class="cache-label">本地存储:</span>
-              <span class="cache-value">已开启</span>
+            <div class="stats-grid">
+              <div class="cache-item">
+                <span class="cache-label">跟读得分</span>
+                <span class="cache-value">{{ lastPronunciationScore || '--' }}</span>
+              </div>
+              <div class="cache-item">
+                <span class="cache-label">缓存状态</span>
+                <span class="cache-value">{{ mp3DownloadProgress.status === 'completed' ? '已离线' : '在线' }}</span>
+              </div>
             </div>
           </div>
-        </div>
+        </aside>
 
         <div class="layout-main">
-          <!-- 当前歌词面板 -->
-          <div class="current-lyric-panel" @click="handleLyricPanelClick">
+          <!-- 点词查词卡片 -->
+          <WordLookupSheet
+            :entry="lookupEntry"
+            :loading="lookupLoading"
+            :saved="lookupEntry ? isWordSaved(lookupEntry.word) : false"
+            @close="closeWordLookup"
+            @speak="entry => playWordAudio(entry.word, entry.audioUrl)"
+            @toggle-save="entry => toggleSaveWord(entry, displayVersion, displayName)"
+          />
+
+          <!-- 仅在跟读/听写模式下显示大字聚焦句，精听/选读模式直接聚焦高亮列表行，避免重复 -->
+          <div v-if="studyMode === 'shadowing' || studyMode === 'dictation'" class="current-lyric-panel" @click="handleLyricPanelClick">
             <div class="current-lyric-text">{{ displayCurrentLineText }}</div>
-            <div v-if="currentLineTranslation && !blindListening" class="current-lyric-translation">
+            <div v-if="showTranslation && currentLineTranslation && !blindListening && studyMode !== 'dictation'" class="current-lyric-translation">
               {{ currentLineTranslation }}
             </div>
-            <div v-if="!isPlaying" class="tap-hint">点击此处开始播放</div>
+            <div v-if="!isPlaying" class="tap-hint">点击此处或播放键开始学习</div>
           </div>
 
-          <section v-if="studyMode === 'shadowing'" class="training-panel" aria-label="跟读练习">
-            <div>
+          <VocabPanel
+            v-if="studyMode === 'vocab'"
+            :version="displayVersion"
+            :lesson-name="displayName"
+            :lrc-lines="lrcLines"
+            @lookup-word="handleLookupWord"
+          />
+
+          <!-- 模式快捷操作 / 训练面板 -->
+          <section v-else-if="studyMode === 'shadowing'" class="training-panel" aria-label="跟读练习">
+            <div class="training-header">
               <h3>逐句跟读</h3>
-              <p>先听标准发音，再录下自己的朗读，系统会按文本接近度给出即时反馈。</p>
+              <p>{{ speechRecognitionSupported ? '先听示范再跟读，录音时自动暂停原声，支持实时识别评分与回放对比。' : '当前浏览器不支持语音识别，已启用录音回放与自评模式。' }}</p>
             </div>
             <div class="training-actions">
               <button type="button" @click="playCurrentSentence">播放示范</button>
               <button type="button" class="primary-action" :class="{ recording: isRecording }" @click="toggleRecording">
-                {{ isRecording ? '结束录音' : '开始跟读' }}
+                {{ isRecording ? '结束并评分' : '开始跟读' }}
+              </button>
+              <button v-if="recordedAudioUrl" type="button" @click="playRecordedAudio">
+                {{ isPlayingRecording ? '停止回放' : '回放录音' }}
+              </button>
+            </div>
+            <div v-if="!speechRecognitionSupported && recordedAudioUrl" class="self-score-bar" aria-label="朗读自评">
+              <span>自评打分</span>
+              <button v-for="score in [60, 75, 90, 100]" :key="score" type="button" class="quick-chip" @click="applyManualScore(score)">
+                {{ score }} 分
               </button>
             </div>
             <div class="score-strip">
-              <span>识别文本</span>
-              <strong>{{ spokenTranscript || '等待录音结果' }}</strong>
+              <span>{{ isRecording ? '正在识别...' : '识别结果' }}</span>
+              <strong>{{ recordingError || spokenTranscript || '点击「开始跟读」并朗读当前句' }}</strong>
+              <b>{{ lastPronunciationScore || '--' }}</b>
+            </div>
+          </section>
+
+          <section v-else-if="studyMode === 'reading'" class="training-panel" aria-label="选读朗读评分">
+            <div class="training-header">
+              <h3>选读与朗读评分</h3>
+              <p>点击任意句子点读理解，或点击「朗读评分」对当前句进行发音检测与完成打卡。</p>
+            </div>
+            <div class="training-actions">
+              <button type="button" @click="playCurrentSentence">点读当前句</button>
+              <button type="button" class="primary-action" :class="{ recording: isRecording }" @click="toggleRecording">
+                {{ isRecording ? '结束并评分' : '朗读评分' }}
+              </button>
+              <button v-if="recordedAudioUrl" type="button" @click="playRecordedAudio">
+                {{ isPlayingRecording ? '停止回放' : '回放录音' }}
+              </button>
+            </div>
+            <div v-if="!speechRecognitionSupported && recordedAudioUrl" class="self-score-bar" aria-label="朗读自评">
+              <span>自评打分</span>
+              <button v-for="score in [60, 75, 90, 100]" :key="score" type="button" class="quick-chip" @click="applyManualScore(score)">
+                {{ score }} 分
+              </button>
+            </div>
+            <div class="score-strip">
+              <span>{{ isRecording ? '正在识别...' : '朗读评分' }}</span>
+              <strong>{{ recordingError || spokenTranscript || '等待朗读评测' }}</strong>
               <b>{{ lastPronunciationScore || '--' }}</b>
             </div>
           </section>
 
           <section v-else-if="studyMode === 'dictation'" class="training-panel" aria-label="听写训练">
-            <div>
+            <div class="training-header">
               <h3>听写训练</h3>
-              <p>隐藏原文，只保留播放控制，提交后即时对比当前句。</p>
+              <p>已隐藏原文，提交后即时比对当前句。</p>
             </div>
             <textarea v-model="dictationText" placeholder="输入你听到的这一句英文"></textarea>
             <div class="training-actions">
-              <button type="button" @click="playCurrentSentence">重听当前句</button>
+              <button type="button" @click="playCurrentSentence">重听本句</button>
               <button type="button" class="primary-action" @click="submitDictation">提交听写</button>
             </div>
             <div class="score-strip">
               <span>听写得分</span>
-              <strong>{{ dictationFeedback || '完成后显示差异反馈' }}</strong>
+              <strong>{{ dictationFeedback || '完成后显示反馈' }}</strong>
               <b>{{ dictationScore || '--' }}</b>
             </div>
           </section>
 
-          <section v-else-if="studyMode === 'reading'" class="training-panel compact" aria-label="选读学习">
-            <span>选读节奏</span>
-            <strong>按句点读，结合中文释义确认理解，再进入跟读或听写。</strong>
-          </section>
-
-          <section v-else class="training-panel compact" aria-label="重复听读">
-            <span>重复听读</span>
-            <strong>{{ blindListening ? '盲听中，字幕已隐藏' : '可切换变速、单句循环、精听逐句' }}</strong>
-          </section>
+          <div v-else class="quick-chip-bar" aria-label="学习快捷开关">
+            <button
+              type="button"
+              class="quick-chip"
+              :class="{ active: settings.enableSentenceLoop }"
+              @click="settings.enableSentenceLoop = !settings.enableSentenceLoop"
+            >
+              单句循环
+            </button>
+            <button
+              type="button"
+              class="quick-chip"
+              :class="{ active: showTranslation }"
+              @click="showTranslation = !showTranslation"
+            >
+              双语字幕
+            </button>
+            <button
+              type="button"
+              class="quick-chip"
+              :class="{ active: blindListening }"
+              @click="blindListening = !blindListening"
+            >
+              盲听隐藏
+            </button>
+          </div>
 
           <!-- 歌词滚动区域 -->
-          <div class="lyrics-scroll" ref="lyricsContainerRef" :class="{ obscured: blindListening || studyMode === 'dictation' }">
+          <div
+            v-if="studyMode !== 'vocab'"
+            class="lyrics-scroll"
+            ref="lyricsContainerRef"
+            :class="{ obscured: blindListening || studyMode === 'dictation' }"
+          >
             <div
               v-for="(line, index) in lrcLines"
               :key="index"
               class="lyric-line"
-              :class="{ active: index === currentLineIndex }"
+              :class="{
+                active: index === currentLineIndex,
+                completed: currentProgress?.completedLines.includes(index)
+              }"
               @click="handleLineClick(index)"
             >
-              <span class="lyric-en">{{ blindListening || studyMode === 'dictation' ? '••••••••••' : line.textEn }}</span>
-              <span v-if="line.textZh && !blindListening && studyMode !== 'dictation'" class="lyric-zh">{{ line.textZh }}</span>
+              <span class="lyric-index" aria-hidden="true">{{ String(index + 1).padStart(2, '0') }}</span>
+              <div class="lyric-body">
+                <div class="lyric-row-top">
+                  <span v-if="blindListening || studyMode === 'dictation'" class="lyric-en">••••••••••</span>
+                  <span v-else-if="studyMode === 'reading'" class="lyric-en lyric-en--interactive">
+                    <template v-for="(token, tIdx) in tokenizeEnglishLine(line.textEn)" :key="tIdx">
+                      <button
+                        v-if="token.isWord"
+                        type="button"
+                        class="lyric-word-btn"
+                        :class="{
+                          'is-vocab': lessonVocabWordSet.has(token.cleanWord),
+                          'is-saved': isWordSaved(token.cleanWord)
+                        }"
+                        @click.stop="handleLookupWord(token.cleanWord)"
+                      >{{ token.text }}</button>
+                      <template v-else>{{ token.text }}</template>
+                    </template>
+                  </span>
+                  <span v-else class="lyric-en">
+                    <template v-for="(token, tIdx) in tokenizeEnglishLine(line.textEn)" :key="tIdx">
+                      <mark
+                        v-if="token.isWord && (lessonVocabWordSet.has(token.cleanWord) || isWordSaved(token.cleanWord))"
+                        class="lyric-vocab-highlight"
+                        :class="{ 'is-saved': isWordSaved(token.cleanWord) }"
+                        @click.stop="handleLookupWord(token.cleanWord)"
+                      >{{ token.text }}</mark>
+                      <template v-else>{{ token.text }}</template>
+                    </template>
+                  </span>
+                  <span class="lyric-time" aria-hidden="true">{{ formatTime(line.time) }}</span>
+                </div>
+                <span v-if="showTranslation && line.textZh && !blindListening && studyMode !== 'dictation'" class="lyric-zh">{{ line.textZh }}</span>
+              </div>
             </div>
           </div>
         </div>
@@ -275,125 +404,151 @@
         </div>
 
         <div class="controls-section">
-          <button class="control-btn" @click="toggleMute" title="静音">
-            <svg
-              v-if="isMuted"
-              xmlns="http://www.w3.org/2000/svg"
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
+          <div class="controls-group controls-group--left">
+            <button
+              type="button"
+              class="control-btn"
+              @click="cyclePlayMode"
+              :aria-label="`播放模式：${PLAY_MODE_LABELS[playMode]}`"
+              :title="PLAY_MODE_LABELS[playMode]"
             >
-              <line x1="1" y1="1" x2="23" y2="23"></line>
-              <path
-                d="M9 9v6a3 3 0 0 0 5.12 2.12M15 9.34V15a3 3 0 0 1-5.12 2.12M12 4.5a3 3 0 0 0-3 3v9a3 3 0 0 0 6 0V7.5a3 3 0 0 0-3-3z"
-              ></path>
-            </svg>
-            <svg
-              v-else
-              xmlns="http://www.w3.org/2000/svg"
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
+              <svg v-if="playMode === 'single-loop'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="17 1 21 5 17 9"></polyline>
+                <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
+                <polyline points="7 23 3 19 7 15"></polyline>
+                <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
+                <text x="12" y="15" text-anchor="middle" font-size="8" fill="currentColor" stroke="none" font-weight="700">1</text>
+              </svg>
+              <svg v-else-if="playMode === 'shuffle'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="16 3 21 3 21 8"></polyline>
+                <line x1="4" y1="20" x2="21" y2="3"></line>
+                <polyline points="21 16 21 21 16 21"></polyline>
+                <line x1="15" y1="15" x2="21" y2="21"></line>
+                <line x1="4" y1="4" x2="9" y2="9"></line>
+              </svg>
+              <svg v-else-if="playMode === 'list-loop'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="17 1 21 5 17 9"></polyline>
+                <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
+                <polyline points="7 23 3 19 7 15"></polyline>
+                <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
+              </svg>
+              <svg v-else width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="5" y1="12" x2="19" y2="12"></line>
+                <polyline points="13 6 19 12 13 18"></polyline>
+              </svg>
+            </button>
+            <button
+              type="button"
+              class="control-btn"
+              @click="toggleMute"
+              :aria-label="isMuted ? '取消静音' : '静音'"
+              :title="isMuted ? '取消静音' : '静音'"
             >
-              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
-              <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
-            </svg>
-          </button>
+              <svg v-if="isMuted" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <line x1="1" y1="1" x2="23" y2="23"></line>
+                <path d="M11 5L6 9H2v6h4l5 4V5z"></path>
+              </svg>
+              <svg v-else xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+              </svg>
+            </button>
+            <div class="volume-control">
+              <input
+                type="range"
+                min="0"
+                max="1"
+                step="0.01"
+                :value="volume"
+                aria-label="音量"
+                @input="handleVolumeChange"
+                class="volume-slider"
+              />
+            </div>
+          </div>
 
-          <button class="control-btn" @click="prevLesson" :disabled="!hasPrevLesson" title="上一课">
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="currentColor"
+          <div class="controls-group controls-group--center">
+            <button
+              type="button"
+              class="control-btn"
+              @click="prevLesson"
+              :disabled="!hasPrevLesson"
+              aria-label="上一课"
+              title="上一课"
             >
-              <polygon points="19 20 9 12 19 4 19 20"></polygon>
-              <rect x="5" y="4" width="3" height="16"></rect>
-            </svg>
-          </button>
+              <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <polygon points="19 20 9 12 19 4 19 20"></polygon>
+                <rect x="5" y="4" width="3" height="16"></rect>
+              </svg>
+            </button>
 
-          <button class="play-btn" @click="togglePlay">
-            <svg
-              v-if="isPlaying"
-              xmlns="http://www.w3.org/2000/svg"
-              width="32"
-              height="32"
-              viewBox="0 0 24 24"
-              fill="currentColor"
+            <button
+              type="button"
+              class="control-btn"
+              @click="playCurrentSentence"
+              aria-label="重听当前句"
+              title="重听当前句"
             >
-              <rect x="6" y="4" width="4" height="16"></rect>
-              <rect x="14" y="4" width="4" height="16"></rect>
-            </svg>
-            <svg
-              v-else
-              xmlns="http://www.w3.org/2000/svg"
-              width="32"
-              height="32"
-              viewBox="0 0 24 24"
-              fill="currentColor"
-            >
-              <path d="M8 5v14l11-7z"></path>
-            </svg>
-          </button>
+              <svg xmlns="http://www.w3.org/2000/svg" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="1 4 1 10 7 10"></polyline>
+                <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
+              </svg>
+            </button>
 
-          <button class="control-btn" @click="nextLesson" :disabled="!hasNextLesson" title="下一课">
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="currentColor"
+            <button
+              type="button"
+              class="play-btn"
+              @click="togglePlay"
+              :aria-label="isPlaying ? '暂停' : '播放'"
             >
-              <polygon points="5 4 15 12 5 20 5 4"></polygon>
-              <rect x="16" y="4" width="3" height="16"></rect>
-            </svg>
-          </button>
+              <svg v-if="isPlaying" xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <rect x="6" y="4" width="4" height="16"></rect>
+                <rect x="14" y="4" width="4" height="16"></rect>
+              </svg>
+              <svg v-else xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M8 5v14l11-7z"></path>
+              </svg>
+            </button>
 
-          <button class="control-btn" @click="showSpeedMenu = !showSpeedMenu" title="播放速度">
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
+            <button
+              type="button"
+              class="control-btn"
+              @click="nextLesson"
+              :disabled="!hasNextLesson"
+              aria-label="下一课"
+              title="下一课"
             >
-              <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
-            </svg>
-            <span class="speed-text">{{ playbackRate }}x</span>
-          </button>
+              <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <polygon points="5 4 15 12 5 20 5 4"></polygon>
+                <rect x="16" y="4" width="3" height="16"></rect>
+              </svg>
+            </button>
+          </div>
 
-          <!-- 音量控制 -->
-          <div class="volume-control">
-            <input
-              type="range"
-              min="0"
-              max="1"
-              step="0.01"
-              :value="volume"
-              @input="handleVolumeChange"
-              class="volume-slider"
-            />
+          <div class="controls-group controls-group--right">
+            <button
+              type="button"
+              class="speed-pill-btn"
+              @click="showSpeedMenu = !showSpeedMenu"
+              aria-label="切换播放速度"
+              title="播放速度"
+            >
+              {{ playbackRate }}x
+            </button>
           </div>
         </div>
 
         <!-- 播放速度菜单 -->
-        <div v-if="showSpeedMenu" class="speed-menu">
+        <div v-if="showSpeedMenu" class="speed-menu" role="menu">
           <button
             v-for="speed in playbackRates"
             :key="speed"
+            type="button"
+            role="menuitem"
             class="speed-option"
             :class="{ active: playbackRate === speed }"
-            @click="setPlaybackRate(speed)"
+            @click="setPlaybackRate(speed); showSpeedMenu = false"
           >
             {{ speed }}x
           </button>
@@ -439,23 +594,41 @@
           <!-- 缓存管理 -->
           <section class="settings-section">
             <h3 class="settings-section-title">缓存管理</h3>
-            <div class="settings-item">
-              <span class="settings-label">已缓存:</span>
-              <span class="settings-value">{{ formatFileSize(cacheStats.usedSize) }}</span>
+            <div class="cache-usage-box">
+              <div class="cache-usage-header">
+                <strong>{{ formatFileSize(cacheStats.usedSize) }}</strong>
+                <span>上限 {{ formatFileSize(cacheStats.maxSize) }}</span>
+              </div>
+              <div class="cache-usage-bar" role="progressbar" :aria-valuenow="cacheUsagePercent" aria-valuemin="0" aria-valuemax="100">
+                <span :style="{ width: `${cacheUsagePercent}%` }"></span>
+              </div>
             </div>
             <div class="settings-item">
-              <span class="settings-label">缓存限制:</span>
-              <span class="settings-value">{{ formatFileSize(cacheStats.maxSize) }}</span>
+              <span class="settings-label">缓存上限</span>
+              <select :value="learningSettings.cacheMaxSizeMB" @change="handleCacheLimitChange">
+                <option :value="50">50 MB</option>
+                <option :value="100">100 MB</option>
+                <option :value="200">200 MB</option>
+                <option :value="500">500 MB</option>
+                <option :value="1024">1 GB</option>
+              </select>
             </div>
             <div class="settings-item">
-              <span class="settings-label">文件数量:</span>
-              <span class="settings-value">{{ cacheStats.fileCount }}</span>
+              <span class="settings-label">文件数量</span>
+              <span class="settings-value">{{ cacheStats.fileCount }} 个</span>
             </div>
             <div class="settings-item">
-              <span class="settings-label">资源状态:</span>
+              <span class="settings-label">当前课程</span>
               <span class="settings-value">{{ resourceStatusText }}</span>
             </div>
-            <button class="clear-cache-btn" @click="clearCache">清空缓存</button>
+            <button
+              type="button"
+              class="clear-cache-btn"
+              :disabled="isClearingCache"
+              @click="handleClearCache"
+            >
+              {{ isClearingCache ? '正在清空...' : (cacheClearedMessage || '清空全部缓存') }}
+            </button>
           </section>
 
           <!-- 快捷键说明 -->
@@ -503,48 +676,168 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { WDrawer } from '@/components/layouts'
-import { useStreamingPlayer } from 'Composables/useStreamingPlayer'
+import { useStreamingPlayer, PLAY_MODE_LABELS } from 'Composables/useStreamingPlayer'
 import { scoreTextSimilarity, type LearningMode, useLearningProgress } from '@/composables/useLearningProgress'
+import { formatTime } from '@/utils/common'
+import { extractVocabFromLRC, tokenizeEnglishLine } from '@/utils/vocab-generator'
+import { useVocab } from '@/composables/useVocab'
+import type { VocabEntry } from '@/types'
+import VocabPanel from './VocabPanel.vue'
+import WordLookupSheet from './WordLookupSheet.vue'
+import SoundVisualizer, { type VisualizerStyle } from './SoundVisualizer.vue'
 
 interface Props {
   name?: string
   version?: string
+  embedded?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
   name: '',
-  version: 'NCE1'
+  version: 'NCE1',
+  embedded: false
 })
+
+const emit = defineEmits<{
+  (e: 'lesson-change', payload: { name: string; version: string; title: string }): void
+  (e: 'close'): void
+}>()
 
 const playbackRates = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
 const showSpeedMenu = ref(false)
 const showSettings = ref(false)
 const studyMode = ref<LearningMode>('listening')
 const blindListening = ref(false)
+const showTranslation = ref(true)
 const dictationText = ref('')
 const dictationFeedback = ref('')
 const dictationScore = ref(0)
 const spokenTranscript = ref('')
+const recordingError = ref('')
 const isRecording = ref(false)
 const lastPronunciationScore = ref(0)
+const recordedAudioUrl = ref('')
+const isPlayingRecording = ref(false)
+
+interface SpeechRecognitionResultEvent {
+  results?: ArrayLike<{
+    isFinal?: boolean
+    0?: { transcript?: string }
+  }>
+}
+
+interface SpeechRecognitionErrorEvent {
+  error?: string
+}
+
+interface SpeechRecognitionInstance {
+  lang: string
+  interimResults: boolean
+  continuous: boolean
+  maxAlternatives: number
+  onresult: ((event: SpeechRecognitionResultEvent) => void) | null
+  onerror: ((event: SpeechRecognitionErrorEvent) => void) | null
+  onend: (() => void) | null
+  start: () => void
+  stop: () => void
+}
+
+interface WindowWithSpeechRecognition extends Window {
+  SpeechRecognition?: new () => SpeechRecognitionInstance
+  webkitSpeechRecognition?: new () => SpeechRecognitionInstance
+}
+
+const getSpeechRecognitionCtor = () => {
+  if (typeof window === 'undefined') return undefined
+  const win = window as WindowWithSpeechRecognition
+  return win.SpeechRecognition || win.webkitSpeechRecognition
+}
+
+const speechRecognitionSupported = Boolean(getSpeechRecognitionCtor())
 const mediaRecorder = ref<MediaRecorder | null>(null)
-const recognition = ref<any>(null)
+const recognition = ref<SpeechRecognitionInstance | null>(null)
+let recordedChunks: Blob[] = []
+let playbackAudio: HTMLAudioElement | null = null
+let latestTranscript = ''
+let recognitionPending = false
+let scoreFinalized = false
+let scoreFallbackTimer: ReturnType<typeof setTimeout> | null = null
+let recordingLineIndex = 0
 let lastProgressSaveAt = 0
 
 const learningModes: Array<{ id: LearningMode; label: string; description: string }> = [
-  { id: 'listening', label: '重复听读', description: '盲听/精听/变速' },
-  { id: 'shadowing', label: '跟读练习', description: '示范/录音/评分' },
-  { id: 'reading', label: '选读学习', description: '点读/释义/进度' },
-  { id: 'dictation', label: '听写训练', description: '隐藏原文对比' }
+  { id: 'listening', label: '听读', description: '盲听/变速' },
+  { id: 'shadowing', label: '跟读', description: '录音/评分' },
+  { id: 'reading', label: '选读', description: '点词/查词' },
+  { id: 'dictation', label: '听写', description: '原文比对' },
+  { id: 'vocab', label: '单词', description: '词卡/练习' }
 ]
 
+const vizOptions: Array<{ id: VisualizerStyle; label: string }> = [
+  { id: 'bars', label: '柱状' },
+  { id: 'ripple', label: '水波' },
+  { id: 'wave', label: '声波' },
+  { id: 'orbit', label: '光环' }
+]
+const VIZ_STORAGE_KEY = 'nce-viz-style-v1'
+const savedViz = (() => {
+  try {
+    const val = localStorage.getItem(VIZ_STORAGE_KEY)
+    if (val === 'bars' || val === 'ripple' || val === 'wave' || val === 'orbit') return val
+  } catch {}
+  return 'bars'
+})()
+const currentVizMode = ref<VisualizerStyle>(savedViz)
+
+const selectVizMode = (mode: VisualizerStyle) => {
+  currentVizMode.value = mode
+  try {
+    localStorage.setItem(VIZ_STORAGE_KEY, mode)
+  } catch {}
+}
+
+const randomizeVizMode = () => {
+  const candidates = vizOptions.map(o => o.id).filter(id => id !== currentVizMode.value)
+  const next = candidates[Math.floor(Math.random() * candidates.length)] || 'bars'
+  selectVizMode(next)
+}
+
+const lookupEntry = ref<VocabEntry | null>(null)
+const lookupLoading = ref(false)
+const { lookupWord, playWordAudio, isWordSaved, toggleSaveWord } = useVocab()
+
+const lessonVocabWordSet = computed(() => {
+  return new Set(extractVocabFromLRC(lrcLines.value, 16).map(item => item.word.toLowerCase()))
+})
+
+const handleLookupWord = async (word: string, localWords: VocabEntry[] = []) => {
+  lookupLoading.value = true
+  lookupEntry.value = null
+  try {
+    lookupEntry.value = await lookupWord(word, localWords)
+  } finally {
+    lookupLoading.value = false
+  }
+}
+
+const closeWordLookup = () => {
+  lookupEntry.value = null
+  lookupLoading.value = false
+}
+
 const {
+  clearAllCachedFlags,
   getProgress,
   markLineComplete,
   recordPronunciation,
+  settings: learningSettings,
   touchLesson,
-  updateLesson
+  updateLesson,
+  updateSettings
 } = useLearningProgress()
+
+const isClearingCache = ref(false)
+const cacheClearedMessage = ref('')
 
 const {
   currentTime,
@@ -556,6 +849,8 @@ const {
   volume,
   isMuted,
   playbackRate,
+  playMode,
+  analyserNode,
   lrcLines,
   currentLineIndex,
   progress,
@@ -565,23 +860,30 @@ const {
   lrcDownloadProgress,
   isOnline,
   isSlowNetwork,
+  currentLesson,
   hasNextLesson,
   hasPrevLesson,
   bufferProgress,
   cacheStats,
   play,
+  pause,
   togglePlay,
   seek,
   setVolume,
   toggleMute,
   setPlaybackRate,
+  cyclePlayMode,
   loadLesson,
   retryLoad,
   nextLesson,
   prevLesson,
   playSentence,
   clearCache,
-  settings
+  setCacheMaxSize,
+  settings,
+  lyricsContainerRef,
+  bindScrollPause,
+  unbindScrollPause
 } = useStreamingPlayer({
   autoplay: false,
   loop: true,
@@ -595,8 +897,47 @@ const {
   continueAfterLoop: true,
   bufferThreshold: 5,
   maxBufferSize: 5 * 1024 * 1024,
-  cacheMaxSize: 50 * 1024 * 1024
+  cacheMaxSize: (learningSettings.value.cacheMaxSizeMB || 500) * 1024 * 1024
 })
+
+const cacheUsagePercent = computed(() => {
+  if (!cacheStats.value.maxSize) return 0
+  return Math.min(100, Math.round((cacheStats.value.usedSize / cacheStats.value.maxSize) * 100))
+})
+
+const handleCacheLimitChange = (e: Event) => {
+  const mb = Number((e.target as HTMLSelectElement).value) || 500
+  updateSettings({ cacheMaxSizeMB: mb })
+  setCacheMaxSize(mb * 1024 * 1024)
+}
+
+const handleClearCache = async () => {
+  if (isClearingCache.value) return
+  isClearingCache.value = true
+  cacheClearedMessage.value = ''
+  try {
+    await clearCache()
+    clearAllCachedFlags()
+    mp3DownloadProgress.value = {
+      ...mp3DownloadProgress.value,
+      status: 'idle',
+      progress: 0,
+      downloadedBytes: 0
+    }
+    lrcDownloadProgress.value = {
+      ...lrcDownloadProgress.value,
+      status: 'idle',
+      progress: 0,
+      downloadedBytes: 0
+    }
+    cacheClearedMessage.value = '已清空缓存'
+    setTimeout(() => {
+      cacheClearedMessage.value = ''
+    }, 2000)
+  } finally {
+    isClearingCache.value = false
+  }
+}
 
 const currentLineText = computed(() => {
   if (currentLineIndex.value >= 0 && currentLineIndex.value < lrcLines.value.length) {
@@ -612,16 +953,28 @@ const currentLineTranslation = computed(() => {
   return ''
 })
 
-const lessonTitle = computed(() => props.name.split('－')[1] || props.name)
+const displayVersion = computed(() => currentLesson.value?.version || props.version)
+const displayName = computed(() => currentLesson.value?.name || props.name)
+const lessonTitle = computed(() => displayName.value.split('－')[1] || displayName.value)
 
 const displayCurrentLineText = computed(() => {
-  if (blindListening.value || studyMode.value === 'dictation') {
-    return currentLineIndex.value >= 0 ? '正在听写当前句' : currentLineText.value
+  if (studyMode.value === 'dictation') {
+    return currentLineIndex.value >= 0 ? '正在听写当前句，输入后提交比对' : currentLineText.value
+  }
+  if (blindListening.value) {
+    return currentLineIndex.value >= 0 ? '盲听模式已隐藏原文' : currentLineText.value
   }
   return currentLineText.value
 })
 
-const currentProgress = computed(() => getProgress(props.version, props.name))
+const currentProgress = computed(() => getProgress(displayVersion.value, displayName.value))
+
+watch(currentLesson, lesson => {
+  if (!lesson?.name) return
+  const title = lesson.name.split('－')[1] || lesson.name
+  lastPronunciationScore.value = getProgress(lesson.version, lesson.name)?.pronunciationScores.at(-1) || 0
+  emit('lesson-change', { name: lesson.name, version: lesson.version, title })
+})
 
 const lineCompletionPercent = computed(() => {
   if (!lrcLines.value.length) return 0
@@ -652,7 +1005,7 @@ const formatFileSize = (bytes: number): string => {
 
 const handleLineClick = (index: number) => {
   playSentence(index)
-  markLineComplete(props.version, props.name, lessonTitle.value, index)
+  markLineComplete(displayVersion.value, displayName.value, lessonTitle.value, index)
 }
 
 const handleLyricPanelClick = () => {
@@ -683,21 +1036,109 @@ const playCurrentSentence = () => {
   playSentence(index)
 }
 
-const finishRecordingScore = (transcript: string) => {
-  const reference = currentLineText.value
-  const score = scoreTextSimilarity(reference, transcript)
-  spokenTranscript.value = transcript || '未识别到清晰语音'
-  lastPronunciationScore.value = score
-  recordPronunciation(props.version, props.name, lessonTitle.value, score)
-  if (currentLineIndex.value >= 0 && score >= 60) {
-    markLineComplete(props.version, props.name, lessonTitle.value, currentLineIndex.value)
+const revokeRecordedAudio = () => {
+  if (playbackAudio) {
+    playbackAudio.pause()
+    playbackAudio = null
+    isPlayingRecording.value = false
+  }
+  if (recordedAudioUrl.value) {
+    URL.revokeObjectURL(recordedAudioUrl.value)
+    recordedAudioUrl.value = ''
   }
 }
 
+const clearScoreFallbackTimer = () => {
+  if (scoreFallbackTimer) {
+    clearTimeout(scoreFallbackTimer)
+    scoreFallbackTimer = null
+  }
+}
+
+const applyManualScore = (score: number) => {
+  const targetIndex = currentLineIndex.value >= 0 ? currentLineIndex.value : 0
+  lastPronunciationScore.value = score
+  spokenTranscript.value = `已完成自评（${score} 分）`
+  recordingError.value = ''
+  recordPronunciation(displayVersion.value, displayName.value, lessonTitle.value, score)
+  if (targetIndex < lrcLines.value.length && score >= 60) {
+    markLineComplete(displayVersion.value, displayName.value, lessonTitle.value, targetIndex)
+  }
+}
+
+const finishRecordingScore = (transcript: string, targetIndex = recordingLineIndex) => {
+  if (scoreFinalized) return
+  scoreFinalized = true
+  clearScoreFallbackTimer()
+
+  const reference = lrcLines.value[targetIndex]?.textEn || ''
+  if (!reference) {
+    spokenTranscript.value = transcript || '暂无可评测句子'
+    return
+  }
+
+  const trimmed = transcript.trim()
+  if (!trimmed) {
+    spokenTranscript.value = speechRecognitionSupported
+      ? '未识别到清晰语音，可回放录音或重试'
+      : '已保存录音，点击「回放录音」听对比或自评打分'
+    return
+  }
+
+  const score = scoreTextSimilarity(reference, trimmed)
+  spokenTranscript.value = trimmed
+  recordingError.value = ''
+  lastPronunciationScore.value = score
+  recordPronunciation(displayVersion.value, displayName.value, lessonTitle.value, score)
+  if (score >= 60) {
+    markLineComplete(displayVersion.value, displayName.value, lessonTitle.value, targetIndex)
+  }
+}
+
+const playRecordedAudio = () => {
+  if (!recordedAudioUrl.value) return
+  if (isPlayingRecording.value && playbackAudio) {
+    playbackAudio.pause()
+    isPlayingRecording.value = false
+    return
+  }
+
+  if (isPlaying.value) pause()
+  playbackAudio = new Audio(recordedAudioUrl.value)
+  playbackAudio.onended = () => {
+    isPlayingRecording.value = false
+  }
+  playbackAudio.onerror = () => {
+    isPlayingRecording.value = false
+    recordingError.value = '录音回放失败'
+  }
+  isPlayingRecording.value = true
+  playbackAudio.play().catch(() => {
+    isPlayingRecording.value = false
+  })
+}
+
 const stopRecording = () => {
+  if (!isRecording.value) return
   isRecording.value = false
-  mediaRecorder.value?.stop()
-  recognition.value?.stop?.()
+
+  if (mediaRecorder.value && mediaRecorder.value.state !== 'inactive') {
+    mediaRecorder.value.stop()
+  }
+
+  if (recognition.value && recognitionPending) {
+    try {
+      recognition.value.stop()
+    } catch {}
+    clearScoreFallbackTimer()
+    scoreFallbackTimer = setTimeout(() => {
+      finishRecordingScore(latestTranscript, recordingLineIndex)
+    }, 1200)
+  } else if (speechRecognitionSupported) {
+    finishRecordingScore(latestTranscript, recordingLineIndex)
+  } else {
+    finishRecordingScore('', recordingLineIndex)
+  }
 }
 
 const toggleRecording = async () => {
@@ -706,38 +1147,97 @@ const toggleRecording = async () => {
     return
   }
 
+  if (!lrcLines.value.length) {
+    recordingError.value = '请先等待字幕加载完成'
+    return
+  }
+
+  // 录音前暂停原声，避免麦克风录入扬声器声音
+  if (isPlaying.value) pause()
+  revokeRecordedAudio()
+  clearScoreFallbackTimer()
+
+  recordingLineIndex = currentLineIndex.value >= 0 ? currentLineIndex.value : 0
   spokenTranscript.value = ''
-  playCurrentSentence()
+  recordingError.value = ''
+  latestTranscript = ''
+  recordedChunks = []
+  scoreFinalized = false
+  recognitionPending = false
 
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-    mediaRecorder.value = new MediaRecorder(stream)
-    mediaRecorder.value.onstop = () => {
-      stream.getTracks().forEach(track => track.stop())
-      if (!spokenTranscript.value) {
-        finishRecordingScore('')
-      }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      throw new Error('当前环境不支持麦克风录音，请使用 HTTPS 或 localhost 访问')
     }
 
-    const RecognitionCtor = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    const recorder = new MediaRecorder(stream)
+    recorder.ondataavailable = (event: BlobEvent) => {
+      if (event.data.size > 0) {
+        recordedChunks.push(event.data)
+      }
+    }
+    recorder.onstop = () => {
+      stream.getTracks().forEach(track => track.stop())
+      if (recordedChunks.length > 0) {
+        const mimeType = recorder.mimeType || 'audio/webm'
+        const blob = new Blob(recordedChunks, { type: mimeType })
+        recordedAudioUrl.value = URL.createObjectURL(blob)
+      }
+    }
+    mediaRecorder.value = recorder
+    recorder.start()
+
+    const RecognitionCtor = getSpeechRecognitionCtor()
     if (RecognitionCtor) {
       const speechRecognition = new RecognitionCtor()
       speechRecognition.lang = 'en-US'
-      speechRecognition.interimResults = false
+      speechRecognition.interimResults = true
+      speechRecognition.continuous = false
       speechRecognition.maxAlternatives = 1
-      speechRecognition.onresult = (event: any) => {
-        const transcript = event.results?.[0]?.[0]?.transcript || ''
-        finishRecordingScore(transcript)
+      recognitionPending = true
+
+      speechRecognition.onresult = (event: SpeechRecognitionResultEvent) => {
+        if (!event.results) return
+        const parts: string[] = []
+        for (let i = 0; i < event.results.length; i++) {
+          const text = event.results[i]?.[0]?.transcript
+          if (text) parts.push(text)
+        }
+        latestTranscript = parts.join(' ').trim()
+        spokenTranscript.value = latestTranscript
       }
-      speechRecognition.onerror = () => finishRecordingScore('')
+
+      speechRecognition.onerror = (event: SpeechRecognitionErrorEvent) => {
+        recognitionPending = false
+        const errorMap: Record<string, string> = {
+          'not-allowed': '麦克风权限被拒绝，请在浏览器设置中允许访问',
+          'no-speech': '未检测到语音，请靠近麦克风重试',
+          network: '语音识别服务需要网络连接，可回放录音或自评打分'
+        }
+        if (event.error && event.error !== 'aborted') {
+          recordingError.value = errorMap[event.error] || `识别失败：${event.error}`
+        }
+      }
+
+      speechRecognition.onend = () => {
+        recognitionPending = false
+        if (!isRecording.value) {
+          finishRecordingScore(latestTranscript, recordingLineIndex)
+        }
+      }
+
       recognition.value = speechRecognition
-      speechRecognition.start()
+      try {
+        speechRecognition.start()
+      } catch {
+        recognitionPending = false
+      }
     }
 
-    mediaRecorder.value.start()
     isRecording.value = true
   } catch (err) {
-    spokenTranscript.value = err instanceof Error ? err.message : '无法启动麦克风'
+    recordingError.value = err instanceof Error ? err.message : '无法启动麦克风'
     isRecording.value = false
   }
 }
@@ -746,41 +1246,53 @@ const submitDictation = () => {
   const score = scoreTextSimilarity(currentLineText.value, dictationText.value)
   dictationScore.value = score
   dictationFeedback.value = score >= 85 ? '非常接近原句' : score >= 60 ? '核心意思正确，注意拼写和冠词' : '建议先精听，再逐词补全'
-  updateLesson(props.version, props.name, lessonTitle.value, {
+  updateLesson(displayVersion.value, displayName.value, lessonTitle.value, {
     dictationAttempts: (currentProgress.value?.dictationAttempts || 0) + 1,
     mode: 'dictation'
   })
   if (currentLineIndex.value >= 0 && score >= 70) {
-    markLineComplete(props.version, props.name, lessonTitle.value, currentLineIndex.value)
+    markLineComplete(displayVersion.value, displayName.value, lessonTitle.value, currentLineIndex.value)
   }
 }
 
 watch(
   () => props.name,
   newName => {
-    if (newName) {
-      touchLesson(props.version, newName, lessonTitle.value)
-      loadLesson(newName, props.version)
+    if (!newName) return
+    if (currentLesson.value?.name === newName && currentLesson.value?.version === props.version) {
+      return
     }
+    stopRecording()
+    revokeRecordedAudio()
+    spokenTranscript.value = ''
+    recordingError.value = ''
+    touchLesson(props.version, newName, newName.split('－')[1] || newName)
+    lastPronunciationScore.value = getProgress(props.version, newName)?.pronunciationScores.at(-1) || 0
+    loadLesson(newName, props.version)
   }
 )
 
-watch(studyMode, mode => {
-  updateLesson(props.version, props.name, lessonTitle.value, { mode })
-  blindListening.value = mode === 'dictation' ? true : blindListening.value
+watch(studyMode, (mode, prevMode) => {
+  updateLesson(displayVersion.value, displayName.value, lessonTitle.value, { mode })
+  if (mode === 'dictation') {
+    blindListening.value = true
+  } else if (prevMode === 'dictation') {
+    blindListening.value = false
+  }
 })
 
 watch(currentLineIndex, index => {
   if (index >= 0 && studyMode.value === 'reading') {
-    markLineComplete(props.version, props.name, lessonTitle.value, index)
+    markLineComplete(displayVersion.value, displayName.value, lessonTitle.value, index)
   }
 })
 
 watch(currentTime, time => {
+  if (!isPlaying.value) return
   const now = Date.now()
   if (now - lastProgressSaveAt < 5000) return
   lastProgressSaveAt = now
-  updateLesson(props.version, props.name, lessonTitle.value, {
+  updateLesson(displayVersion.value, displayName.value, lessonTitle.value, {
     lastPosition: time,
     totalStudySeconds: (currentProgress.value?.totalStudySeconds || 0) + 5
   })
@@ -788,26 +1300,32 @@ watch(currentTime, time => {
 
 watch(mp3DownloadProgress, progressState => {
   if (progressState.status === 'completed') {
-    updateLesson(props.version, props.name, lessonTitle.value, { cached: true })
+    updateLesson(displayVersion.value, displayName.value, lessonTitle.value, { cached: true })
   }
 }, { deep: true })
 
+const handleSpeedMenuClickOutside = (e: MouseEvent) => {
+  const target = e.target as HTMLElement
+  if (!target.closest('.speed-menu') && !target.closest('.speed-pill-btn')) {
+    showSpeedMenu.value = false
+  }
+}
+
 watch(showSpeedMenu, newVal => {
   if (newVal) {
-    const handleClickOutside = (e: MouseEvent) => {
-      const target = e.target as HTMLElement
-      if (!target.closest('.speed-menu') && !target.closest('.control-btn:last-child')) {
-        showSpeedMenu.value = false
-        document.removeEventListener('click', handleClickOutside)
-      }
-    }
-    document.addEventListener('click', handleClickOutside)
+    document.addEventListener('click', handleSpeedMenuClickOutside)
+  } else {
+    document.removeEventListener('click', handleSpeedMenuClickOutside)
   }
 })
 
 const handleKeydown = (e: KeyboardEvent) => {
   const target = e.target as HTMLElement
-  const isInput = target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.isContentEditable
+  const isInput =
+    target.tagName === 'INPUT' ||
+    target.tagName === 'TEXTAREA' ||
+    target.tagName === 'SELECT' ||
+    target.isContentEditable
   
   if (isInput) return
 
@@ -865,10 +1383,23 @@ onMounted(() => {
   }
 })
 
+watch(
+  lyricsContainerRef,
+  (el, prevEl) => {
+    if (prevEl) unbindScrollPause(prevEl)
+    if (el) bindScrollPause(el)
+  },
+  { flush: 'post' }
+)
+
 onUnmounted(() => {
   document.removeEventListener('keydown', handleKeydown)
+  document.removeEventListener('click', handleSpeedMenuClickOutside)
+  unbindScrollPause(lyricsContainerRef.value)
   stopRecording()
-  updateLesson(props.version, props.name, lessonTitle.value, {
+  clearScoreFallbackTimer()
+  revokeRecordedAudio()
+  updateLesson(displayVersion.value, displayName.value, lessonTitle.value, {
     lastPosition: currentTime.value
   })
 })
@@ -884,6 +1415,49 @@ onUnmounted(() => {
   background: var(--color-bg);
   color: var(--color-text);
   box-sizing: border-box;
+
+  &.is-embedded {
+    height: 100%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: transparent;
+
+    .player-content {
+      flex: 1;
+      height: 100%;
+      min-height: 0;
+      border: none;
+      border-radius: 0;
+      background: transparent;
+      overflow: hidden;
+    }
+
+    .player-layout {
+      flex: 1;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    .layout-main {
+      height: 100%;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      padding-bottom: 4px;
+    }
+
+    .lyrics-scroll {
+      flex: 1 1 0%;
+      min-height: 180px;
+      max-height: none;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+  }
 }
 
 /* ===== 网络状态 ===== */
@@ -1086,86 +1660,88 @@ onUnmounted(() => {
 .player-content {
   display: flex;
   flex-direction: column;
-  min-height: 100vh;
-  padding-bottom: env(safe-area-inset-bottom);
+  min-height: 0;
+  border: 1px solid var(--color-border);
+  border-radius: clamp(12px, 2vw, 18px);
+  background: var(--color-bg);
+  overflow: hidden;
+  padding-bottom: 0;
 }
 
 /* ===== 顶部工具栏 ===== */
 .top-bar {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto;
   align-items: center;
-  justify-content: space-between;
-  padding: clamp(8px, 1.5vw, 12px) clamp(12px, 3vw, 24px);
-  background: rgba(0, 0, 0, 0.3);
-  backdrop-filter: blur(10px);
-  position: sticky;
-  top: 0;
+  gap: 12px;
+  padding: 6px clamp(12px, 2.5vw, 18px) 10px;
+  background: transparent;
+  border-bottom: none;
+  flex-shrink: 0;
   z-index: 50;
 }
 
-.learning-mode-bar {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+.top-bar__right {
+  display: flex;
+  align-items: center;
   gap: 8px;
-  padding: 10px clamp(12px, 3vw, 24px);
-  background: rgba(0, 0, 0, 0.22);
-  border-bottom: 1px solid var(--color-border);
+  flex-shrink: 0;
 }
 
-.mode-tab {
-  min-height: 58px;
-  border: 1px solid var(--color-border);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--color-text-dim);
+.top-progress-ring {
+  --progress-deg: 0deg;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: conic-gradient(var(--color-primary) var(--progress-deg), var(--color-border) 0deg);
   display: grid;
-  align-content: center;
-  gap: 2px;
-  cursor: pointer;
-  transition:
-    border-color 0.2s,
-    background 0.2s,
-    color 0.2s;
+  place-items: center;
+  padding: 3px;
+  flex-shrink: 0;
+}
 
-  span {
-    font-weight: 700;
+.top-progress-ring__inner {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: var(--color-bg);
+  display: grid;
+  place-items: center;
+
+  strong {
+    font-size: 0.64rem;
+    line-height: 1;
     color: var(--color-text);
-  }
-
-  small {
-    color: inherit;
-    font-size: 0.72rem;
-  }
-
-  &.active {
-    border-color: var(--color-accent);
-    background: rgba(212, 175, 55, 0.16);
-    color: var(--color-accent);
+    font-variant-numeric: tabular-nums;
   }
 }
 
 .nav-btn {
-  width: clamp(36px, 6vw, 40px);
-  height: clamp(36px, 6vw, 40px);
+  width: 38px;
+  height: 38px;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(255, 255, 255, 0.1);
-  border-radius: 50%;
-  border: none;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-highlight);
+  border-radius: 12px;
   color: var(--color-text);
   cursor: pointer;
-  transition: all 0.2s;
+  transition: background 0.18s, border-color 0.18s, color 0.18s, transform 0.12s;
   flex-shrink: 0;
 
-  &:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.2);
+  @media (hover: hover) and (pointer: fine) {
+    &:hover:not(:disabled) {
+      border-color: var(--color-primary);
+      color: var(--color-primary);
+    }
   }
   &:active:not(:disabled) {
     transform: scale(0.95);
   }
   &:disabled {
-    opacity: 0.4;
+    opacity: 0.38;
     cursor: not-allowed;
   }
 }
@@ -1173,243 +1749,248 @@ onUnmounted(() => {
 .lesson-info {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: clamp(1px, 0.3vw, 2px);
+  align-items: flex-start;
+  gap: 3px;
   min-width: 0;
-  padding: 0 clamp(8px, 2vw, 16px);
+  text-align: left;
+}
+
+.lesson-info__meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .lesson-badge {
-  font-size: clamp(0.65rem, 1.2vw, 0.75rem);
-  padding: 2px 8px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1;
+  padding: 3px 8px;
+  color: #fff;
   background: var(--color-primary);
-  border-radius: 10px;
+  border-radius: 999px;
   flex-shrink: 0;
 }
 
+.lesson-status-dot {
+  font-size: 0.7rem;
+  color: var(--color-text-dim);
+
+  &.online {
+    color: var(--w-color-success);
+  }
+}
+
 .lesson-title {
-  font-size: clamp(0.8rem, 1.5vw, 0.9rem);
+  font-size: clamp(0.85rem, 2vw, 0.98rem);
   font-weight: 600;
-  max-width: clamp(160px, 40vw, 300px);
+  color: var(--color-text);
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* ===== 播放器布局 ===== */
+/* ===== 学习模式分段控件 ===== */
+.learning-mode-bar {
+  padding: 2px clamp(12px, 2.5vw, 18px) 10px;
+  background: transparent;
+  border-bottom: 1px solid var(--glass-border-subtle);
+  flex-shrink: 0;
+}
+
+.mode-segmented {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 3px;
+  padding: 4px;
+  border-radius: 14px;
+  background: var(--glass-bg-subtle);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-highlight);
+}
+
+.mode-tab {
+  min-height: 38px;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--color-text-dim);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  cursor: pointer;
+  transition: background 0.18s, color 0.18s, box-shadow 0.18s;
+
+  span {
+    font-size: clamp(0.78rem, 1.8vw, 0.88rem);
+    font-weight: 600;
+    color: inherit;
+    white-space: nowrap;
+  }
+
+  small {
+    display: none;
+    color: var(--color-text-dim);
+    font-size: 0.7rem;
+    white-space: nowrap;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    &:hover:not(.active) {
+      color: var(--color-text);
+    }
+  }
+
+  &.active {
+    background: var(--glass-bg-strong);
+    color: var(--color-primary);
+    box-shadow: var(--glass-highlight), 0 2px 10px light-dark(rgba(15, 23, 42, 0.08), rgba(0, 0, 0, 0.3));
+  }
+}
+
+/* ===== 播放器主体布局 ===== */
 .player-layout {
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: clamp(12px, 2vw, 20px);
-  padding: clamp(12px, 2vw, 20px);
+  gap: clamp(10px, 2vw, 18px);
+  padding: clamp(10px, 2.2vw, 18px);
   min-height: 0;
 }
 
+/* 窄屏/抽屉模式隐藏重复侧边栏，所有课程信息统一在顶部栏展示 */
 .layout-sidebar {
-  display: flex;
-  flex-direction: column;
-  gap: clamp(12px, 2vw, 20px);
+  display: none;
 }
 
 .album-panel {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: clamp(8px, 1.5vw, 16px);
-  cursor: pointer;
-  background: var(--color-surface);
-  border-radius: clamp(12px, 2vw, 16px);
-  padding: clamp(16px, 3vw, 24px);
-  transition: transform 0.2s;
+  gap: 12px;
+  min-width: 0;
+  flex: none;
+  border-radius: 16px;
+}
 
-  &:hover {
-    transform: scale(1.02);
-  }
-  &:active {
-    transform: scale(0.98);
+.viz-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.viz-pill {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg-subtle);
+  color: var(--color-text-dim);
+  font-size: 0.72rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.16s, border-color 0.16s, color 0.16s;
+
+  &.active {
+    border-color: color-mix(in srgb, var(--color-primary) 50%, transparent);
+    background: color-mix(in srgb, var(--color-primary) 14%, var(--glass-bg));
+    color: var(--color-primary);
   }
 }
 
 .album-cover {
-  width: clamp(160px, 35vw, 220px);
+  width: 48px;
+  height: 48px;
   aspect-ratio: 1;
-}
-
-.cover-inner {
-  width: 100%;
-  height: 100%;
-  border-radius: 12px;
-  overflow: hidden;
-  position: relative;
-  box-shadow: 0 clamp(10px, 3vw, 20px) clamp(30px, 8vw, 60px) rgba(0, 0, 0, 0.4);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.music-icon {
-  width: clamp(120px, 25vw, 180px);
-  height: clamp(120px, 25vw, 180px);
-}
-
-.play-overlay {
-  position: absolute;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.35);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  opacity: 0;
-  transition: opacity 0.3s;
-
-  &.visible {
-    opacity: 1;
-  }
-}
-
-.cover-inner:hover .play-overlay {
-  opacity: 1;
-}
-
-/* 播放状态指示 */
-.playing-indicator {
-  position: absolute;
-  bottom: 10px;
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  gap: 4px;
-}
-
-.playing-dot {
-  width: 4px;
-  height: 12px;
-  background: var(--color-accent);
-  border-radius: 2px;
-  animation: sound-wave 0.8s ease-in-out infinite;
-
-  &:nth-child(1) {
-    animation-delay: 0s;
-  }
-  &:nth-child(2) {
-    animation-delay: 0.2s;
-  }
-  &:nth-child(3) {
-    animation-delay: 0.4s;
-  }
+  flex-shrink: 0;
 }
 
 .album-meta {
-  text-align: center;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-}
-
-/* 设置按钮 */
-.settings-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 12px;
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: clamp(12px, 2vw, 16px);
-  color: var(--color-text);
-  cursor: pointer;
-  transition: all 0.2s;
-
-  &:hover {
-    background: color-mix(in srgb, var(--color-border) 50%, transparent);
-    border-color: var(--color-accent);
-    color: var(--color-accent);
-  }
-
-  span {
-    font-size: 0.9rem;
-    font-weight: 500;
-  }
+  gap: 2px;
+  text-align: left;
 }
 
 .album-version {
   display: inline-block;
-  font-size: clamp(0.7rem, 1.2vw, 0.8rem);
-  padding: clamp(3px, 0.5vw, 4px) clamp(8px, 1.5vw, 12px);
-  background: var(--color-primary);
-  border-radius: 12px;
+  align-self: flex-start;
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 2px 7px;
+  color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+  border-radius: 999px;
 }
 
 .album-title {
-  font-size: clamp(0.9rem, 1.5vw, 1rem);
+  font-size: 0.88rem;
   font-weight: 600;
-  margin-top: 4px;
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-/* ===== 设置面板 ===== */
-.settings-panel {
-  background: var(--color-surface);
-  border-radius: clamp(12px, 2vw, 16px);
-  padding: clamp(14px, 2.5vw, 20px);
-}
-
-.cache-panel,
 .progress-panel {
-  background: var(--color-surface);
-  border-radius: clamp(12px, 2vw, 16px);
-  padding: clamp(14px, 2.5vw, 20px);
-}
-
-.panel-title {
-  font-size: clamp(0.85rem, 1.5vw, 1rem);
-  font-weight: 600;
-  margin-bottom: clamp(10px, 1.5vw, 16px);
-  padding-bottom: clamp(8px, 1vw, 12px);
-  border-bottom: 1px solid var(--color-border);
-}
-
-.settings-grid {
-  display: flex;
-  flex-direction: column;
-  gap: clamp(8px, 1.2vw, 12px);
-}
-
-.setting-row {
   display: flex;
   align-items: center;
-  gap: clamp(8px, 1.2vw, 12px);
-  font-size: clamp(0.8rem, 1.3vw, 0.9rem);
-  color: var(--color-text-dim);
-  cursor: pointer;
+  gap: 10px;
+  flex-shrink: 0;
 }
 
-.setting-row input[type='checkbox'] {
-  width: 16px;
-  height: 16px;
-  cursor: pointer;
+.study-ring {
+  --progress-deg: 0deg;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: conic-gradient(var(--color-primary) var(--progress-deg), var(--color-border) 0deg);
+  display: grid;
+  place-items: center;
+  padding: 4px;
+  flex-shrink: 0;
 }
 
-.setting-row select {
-  padding: clamp(4px, 0.6vw, 6px) clamp(8px, 1.2vw, 12px);
-  border: 1px solid var(--color-border);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.1);
-  color: var(--color-text);
-  font-size: clamp(0.8rem, 1.3vw, 0.9rem);
-  cursor: pointer;
+.study-ring__inner {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: var(--color-surface);
+  display: grid;
+  place-content: center;
+  text-align: center;
+
+  strong {
+    font-size: 0.72rem;
+    line-height: 1;
+    color: var(--color-text);
+    font-variant-numeric: tabular-nums;
+  }
+
+  span {
+    display: none;
+    color: var(--color-text-dim);
+    font-size: 0.68rem;
+  }
 }
 
-.cache-info {
-  display: flex;
+.stats-grid {
+  display: none;
   flex-direction: column;
   gap: 8px;
+  width: 100%;
 }
 
 .cache-item {
   display: flex;
   justify-content: space-between;
-  font-size: clamp(0.8rem, 1.3vw, 0.9rem);
+  font-size: 0.84rem;
 }
 
 .cache-label {
@@ -1417,44 +1998,8 @@ onUnmounted(() => {
 }
 
 .cache-value {
-  font-weight: 500;
-}
-
-.clear-cache-btn {
-  margin-top: 12px;
-  padding: 8px 16px;
-  background: color-mix(in srgb, var(--w-color-danger) 20%, transparent);
-  border: 1px solid color-mix(in srgb, var(--w-color-danger) 30%, transparent);
-  border-radius: 8px;
-  color: var(--w-color-danger);
-  font-size: clamp(0.8rem, 1.3vw, 0.9rem);
-  cursor: pointer;
-  transition: background 0.2s;
-
-  &:hover {
-    background: color-mix(in srgb, var(--w-color-danger) 30%, transparent);
-  }
-}
-
-.study-ring {
-  aspect-ratio: 1;
-  width: min(130px, 55%);
-  margin: 0 auto 14px;
-  border-radius: 50%;
-  border: 8px solid rgba(212, 175, 55, 0.22);
-  display: grid;
-  place-content: center;
-  text-align: center;
-
-  strong {
-    font-size: 1.6rem;
-    line-height: 1;
-  }
-
-  span {
-    color: var(--color-text-dim);
-    font-size: 0.75rem;
-  }
+  font-weight: 600;
+  color: var(--color-text);
 }
 
 /* ===== 主区域 ===== */
@@ -1462,102 +2007,159 @@ onUnmounted(() => {
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: clamp(12px, 2vw, 20px);
+  gap: clamp(10px, 1.8vw, 14px);
   min-height: 0;
 }
 
 .current-lyric-panel {
-  background: var(--color-surface);
-  border-radius: clamp(12px, 2vw, 16px);
-  padding: clamp(20px, 4vw, 32px);
+  background: color-mix(in srgb, var(--color-primary) 7%, var(--color-surface));
+  border: 1px solid color-mix(in srgb, var(--color-primary) 22%, var(--color-border));
+  border-radius: 14px;
+  padding: clamp(14px, 3vw, 24px) clamp(14px, 3vw, 28px);
   text-align: center;
   cursor: pointer;
-  transition: background 0.2s;
+  transition: border-color 0.2s, background 0.2s;
   flex-shrink: 0;
 
-  &:hover {
-    background: color-mix(in srgb, var(--color-border) 50%, transparent);
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      border-color: var(--color-primary);
+    }
   }
 }
 
 .current-lyric-text {
-  font-size: clamp(1.25rem, 3.5vw, 2rem);
+  font-size: clamp(1.1rem, 2.8vw, 1.65rem);
   font-weight: 600;
-  line-height: 1.4;
-  margin-bottom: clamp(4px, 0.8vw, 8px);
+  line-height: 1.45;
+  color: var(--color-text);
+  margin-bottom: 4px;
 }
 
 .current-lyric-translation {
-  font-size: clamp(1rem, 2.2vw, 1.25rem);
+  font-size: clamp(0.88rem, 1.8vw, 1.05rem);
   color: var(--color-text-dim);
-  font-style: italic;
+  line-height: 1.5;
 }
 
+.tap-hint {
+  margin-top: 8px;
+  font-size: 0.78rem;
+  color: var(--color-primary);
+  animation: hint-pulse 2s ease-in-out infinite;
+}
+
+/* ===== 快捷操作条 ===== */
+.quick-chip-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.quick-chip {
+  min-height: 34px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  box-shadow: var(--glass-highlight);
+  color: var(--color-text-dim);
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.18s, border-color 0.18s, color 0.18s;
+
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      border-color: var(--color-primary);
+      color: var(--color-primary);
+    }
+  }
+
+  &.active {
+    border-color: color-mix(in srgb, var(--color-primary) 50%, transparent);
+    background: color-mix(in srgb, var(--color-primary) 14%, var(--glass-bg));
+    color: var(--color-primary);
+  }
+}
+
+/* ===== 训练面板 ===== */
 .training-panel {
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: 8px;
-  padding: clamp(14px, 2vw, 18px);
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-highlight);
+  border-radius: 16px;
+  padding: clamp(12px, 2vw, 16px);
   display: grid;
-  gap: 12px;
+  gap: 10px;
+  flex-shrink: 0;
 
   h3 {
-    margin: 0 0 4px;
-    font-size: 1rem;
+    margin: 0 0 2px;
+    font-size: 0.95rem;
+    font-weight: 600;
+    color: var(--color-text);
   }
 
   p {
     margin: 0;
+    font-size: 0.82rem;
     color: var(--color-text-dim);
   }
 
   textarea {
     width: 100%;
-    min-height: 86px;
+    min-height: 80px;
     resize: vertical;
     border: 1px solid var(--color-border);
-    border-radius: 8px;
-    padding: 0.75rem;
+    border-radius: 10px;
+    padding: 0.7rem 0.8rem;
     color: var(--color-text);
-    background: rgba(0, 0, 0, 0.22);
+    background: var(--color-bg);
     font: inherit;
-  }
-
-  &.compact {
-    grid-template-columns: auto 1fr;
-    align-items: center;
-
-    span {
-      color: var(--color-accent);
-      font-weight: 700;
-    }
+    font-size: 16px;
   }
 }
 
 .training-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px;
 
   button {
     min-height: 40px;
     border: 1px solid var(--color-border);
-    border-radius: 8px;
-    padding: 0 0.9rem;
+    border-radius: 10px;
+    padding: 0 1rem;
     color: var(--color-text);
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--color-bg);
+    font-size: 0.88rem;
+    font-weight: 500;
     cursor: pointer;
+    transition: border-color 0.18s, background 0.18s;
   }
 
   .primary-action {
-    border-color: var(--color-secondary);
+    border-color: var(--color-primary);
     background: var(--color-primary);
+    color: #fff;
   }
 
   .recording {
     border-color: var(--w-color-danger);
-    background: color-mix(in srgb, var(--w-color-danger) 24%, transparent);
+    background: var(--w-color-danger);
+    color: #fff;
   }
+}
+
+.self-score-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+  color: var(--color-text-dim);
 }
 
 .score-strip {
@@ -1565,40 +2167,41 @@ onUnmounted(() => {
   grid-template-columns: auto 1fr auto;
   align-items: center;
   gap: 10px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: rgba(0, 0, 0, 0.18);
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg);
 
   span {
     color: var(--color-text-dim);
-    font-size: 0.78rem;
+    font-size: 0.76rem;
   }
 
   strong {
     min-width: 0;
     color: var(--color-text);
-    font-size: 0.9rem;
+    font-size: 0.86rem;
     overflow-wrap: anywhere;
   }
 
   b {
-    color: var(--color-accent);
-    font-size: 1.2rem;
+    color: var(--color-primary);
+    font-size: 1.1rem;
+    font-variant-numeric: tabular-nums;
   }
 }
 
-.tap-hint {
-  margin-top: clamp(8px, 1.5vw, 12px);
-  font-size: clamp(0.8rem, 1.5vw, 0.9rem);
-  color: var(--color-accent);
-  animation: hint-pulse 2s ease-in-out infinite;
-}
-
-/* ===== 歌词滚动 ===== */
+/* ===== 歌词滚动列表 ===== */
 .lyrics-scroll {
   flex: 1;
   overflow-y: auto;
   min-height: 0;
+  max-height: clamp(300px, 54dvh, 520px);
+  padding: 12px 4px 18px 0;
+  scroll-behavior: smooth;
+  overscroll-behavior: contain;
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 18px, #000 calc(100% - 22px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 18px, #000 calc(100% - 22px), transparent 100%);
 
   &.obscured .lyric-line {
     min-height: 52px;
@@ -1606,75 +2209,190 @@ onUnmounted(() => {
 }
 
 .lyric-line {
-  display: flex;
-  flex-direction: column;
-  gap: clamp(2px, 0.3vw, 4px);
-  padding: clamp(10px, 1.8vw, 14px) clamp(12px, 2vw, 16px);
-  border-radius: clamp(6px, 1vw, 8px);
-  margin-bottom: clamp(4px, 0.5vw, 8px);
+  display: grid;
+  grid-template-columns: 26px 1fr;
+  align-items: start;
+  gap: 10px;
+  padding: 11px 14px;
+  border-radius: 14px;
+  margin-bottom: 6px;
   cursor: pointer;
-  transition: all 0.2s;
-  background: var(--color-surface);
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  box-shadow: var(--glass-highlight);
+  transition: background 0.18s, border-color 0.18s, transform 0.14s;
 
-  &:hover {
-    background: color-mix(in srgb, var(--color-border) 50%, transparent);
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      background: var(--glass-bg-strong);
+      border-color: color-mix(in srgb, var(--color-primary) 30%, var(--glass-border));
+    }
+  }
+
+  &.completed .lyric-index::after {
+    content: '';
+    display: block;
+    width: 5px;
+    height: 5px;
+    margin-top: 4px;
+    border-radius: 50%;
+    background: var(--w-color-success);
   }
 
   &.active {
-    background: rgba(44, 85, 48, 0.3);
-    border-left: 3px solid var(--color-accent);
-    padding-left: calc(clamp(12px, 2vw, 16px) - 3px);
+    background: color-mix(in srgb, var(--color-primary) 14%, var(--glass-bg-strong));
+    border-color: color-mix(in srgb, var(--color-primary) 42%, var(--glass-border));
+    border-left: 3px solid var(--color-primary);
+
+    .lyric-index {
+      color: var(--color-primary);
+    }
+
+    .lyric-en {
+      color: var(--color-text);
+      font-weight: 600;
+    }
   }
 }
 
+.lyric-row-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.lyric-time {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--color-text-dim);
+  opacity: 0.75;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.lyric-index {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  line-height: 1.6;
+  color: var(--color-text-dim);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.lyric-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
 .lyric-en {
-  font-size: clamp(0.95rem, 2vw, 1.05rem);
+  font-size: clamp(0.92rem, 1.9vw, 1.02rem);
   font-weight: 500;
-  line-height: 1.4;
+  line-height: 1.45;
+  color: var(--color-text);
+}
+
+.lyric-word-btn {
+  display: inline;
+  padding: 0 2px;
+  margin: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: background 0.14s, color 0.14s;
+
+  &.is-vocab {
+    color: var(--color-primary);
+    background: color-mix(in srgb, var(--color-primary) 11%, transparent);
+    text-decoration: underline;
+    text-decoration-color: color-mix(in srgb, var(--color-primary) 45%, transparent);
+    text-underline-offset: 3px;
+  }
+
+  &.is-saved {
+    color: #d97706;
+    background: color-mix(in srgb, #d97706 14%, transparent);
+    text-decoration-color: color-mix(in srgb, #d97706 55%, transparent);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      background: color-mix(in srgb, var(--color-primary) 20%, transparent);
+      color: var(--color-primary);
+    }
+  }
+}
+
+.lyric-vocab-highlight {
+  padding: 0 2px;
+  border-radius: 5px;
+  color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 10%, transparent);
+  cursor: pointer;
+  transition: background 0.14s, color 0.14s;
+
+  &.is-saved {
+    color: #d97706;
+    background: color-mix(in srgb, #d97706 14%, transparent);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      background: color-mix(in srgb, var(--color-primary) 20%, transparent);
+    }
+  }
 }
 
 .lyric-zh {
-  font-size: clamp(0.8rem, 1.6vw, 0.9rem);
+  font-size: clamp(0.8rem, 1.5vw, 0.88rem);
   color: var(--color-text-dim);
-  line-height: 1.4;
+  line-height: 1.45;
 }
 
-/* ===== 底部控制栏 ===== */
+/* ===== 底部控制栏（固定底部 · 液态玻璃） ===== */
 .bottom-bar {
-  background: rgba(0, 0, 0, 0.5);
-  backdrop-filter: blur(20px);
-  padding: clamp(10px, 2vw, 16px);
-  border-top: 1px solid var(--color-border);
-  position: sticky;
-  bottom: 0;
+  position: relative;
+  flex-shrink: 0;
+  z-index: 60;
+  background: transparent;
+  padding: 8px clamp(12px, 2.5vw, 20px) calc(12px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--glass-border-subtle);
 }
 
 .progress-section {
   display: flex;
   align-items: center;
   gap: clamp(8px, 1.5vw, 12px);
-  margin-bottom: clamp(10px, 1.5vw, 14px);
+  margin-bottom: 8px;
 }
 
 .time-display {
-  font-size: clamp(0.75rem, 1.2vw, 0.875rem);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
   color: var(--color-text-dim);
   min-width: 40px;
   text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
 .progress-bar-container {
   flex: 1;
   cursor: pointer;
-  height: 6px;
+  padding-block: 10px;
+  touch-action: none;
 }
 
 .progress-track {
   position: relative;
   width: 100%;
-  height: 100%;
-  background: rgba(255, 255, 255, 0.1);
-  border-radius: 3px;
+  height: 5px;
+  background: var(--color-border);
+  border-radius: 999px;
   overflow: visible;
 }
 
@@ -1683,8 +2401,8 @@ onUnmounted(() => {
   top: 0;
   left: 0;
   height: 100%;
-  background: rgba(255, 255, 255, 0.2);
-  border-radius: 3px;
+  background: color-mix(in srgb, var(--color-text-dim) 35%, transparent);
+  border-radius: 999px;
 }
 
 .progress-fill {
@@ -1693,7 +2411,7 @@ onUnmounted(() => {
   left: 0;
   height: 100%;
   background: linear-gradient(90deg, var(--color-primary), var(--color-accent));
-  border-radius: 3px;
+  border-radius: 999px;
   transition: width 0.1s linear;
 }
 
@@ -1702,71 +2420,97 @@ onUnmounted(() => {
   top: 50%;
   width: 14px;
   height: 14px;
-  background: white;
+  background: var(--color-primary);
+  border: 2px solid var(--color-bg);
   border-radius: 50%;
   transform: translate(-50%, -50%);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
-  opacity: 0;
-  transition: opacity 0.2s;
+  box-shadow: var(--w-shadow-sm);
+  opacity: 1;
+  transition: transform 0.15s;
 }
 
-.progress-bar-container:hover .progress-thumb {
-  opacity: 1;
+@media (hover: hover) and (pointer: fine) {
+  .progress-thumb {
+    opacity: 0;
+  }
+  .progress-bar-container:hover .progress-thumb {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.1);
+  }
 }
 
 .controls-section {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 8px;
+}
+
+.controls-group {
   display: flex;
   align-items: center;
+  gap: clamp(4px, 1.5vw, 10px);
+}
+
+.controls-group--left {
+  justify-content: flex-start;
+}
+
+.controls-group--center {
   justify-content: center;
-  gap: clamp(10px, 2vw, 16px);
+}
+
+.controls-group--right {
+  justify-content: flex-end;
 }
 
 .control-btn {
-  width: clamp(36px, 5vw, 40px);
-  height: clamp(36px, 5vw, 40px);
+  width: 40px;
+  height: 40px;
   display: flex;
   align-items: center;
   justify-content: center;
   background: transparent;
   border: none;
+  border-radius: 50%;
   color: var(--color-text);
   cursor: pointer;
-  transition: all 0.2s;
-  gap: 4px;
+  transition: background 0.18s, color 0.18s, transform 0.12s;
 
-  &:hover:not(:disabled) {
-    color: var(--color-accent);
+  @media (hover: hover) and (pointer: fine) {
+    &:hover:not(:disabled) {
+      background: var(--color-surface);
+      color: var(--color-primary);
+    }
   }
   &:active:not(:disabled) {
-    transform: scale(0.95);
+    transform: scale(0.94);
   }
   &:disabled {
-    opacity: 0.4;
+    opacity: 0.38;
     cursor: not-allowed;
   }
 }
 
-.speed-text {
-  font-size: clamp(0.7rem, 1.2vw, 0.8rem);
-}
-
 .play-btn {
-  width: clamp(50px, 8vw, 60px);
-  height: clamp(50px, 8vw, 60px);
+  width: clamp(48px, 8vw, 54px);
+  height: clamp(48px, 8vw, 54px);
   display: flex;
   align-items: center;
   justify-content: center;
   background: var(--color-primary);
   border-radius: 50%;
   border: none;
-  color: white;
+  color: #fff;
   cursor: pointer;
-  transition: all 0.2s;
-  box-shadow: 0 4px 12px rgba(44, 85, 48, 0.4);
+  transition: background 0.18s, transform 0.15s;
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--color-primary) 35%, transparent);
 
-  &:hover {
-    background: var(--color-secondary);
-    transform: scale(1.05);
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      background: var(--color-secondary);
+      transform: scale(1.05);
+    }
   }
   &:active {
     transform: scale(0.95);
@@ -1774,7 +2518,9 @@ onUnmounted(() => {
 }
 
 .volume-control {
-  width: clamp(60px, 12vw, 80px);
+  display: none;
+  width: 82px;
+  align-items: center;
 }
 
 .volume-slider {
@@ -1782,87 +2528,186 @@ onUnmounted(() => {
   height: 4px;
   -webkit-appearance: none;
   appearance: none;
-  background: rgba(255, 255, 255, 0.2);
-  border-radius: 2px;
+  background: var(--color-border);
+  border-radius: 999px;
   cursor: pointer;
+  accent-color: var(--color-primary);
 
   &::-webkit-slider-thumb {
     -webkit-appearance: none;
     appearance: none;
     width: 12px;
     height: 12px;
-    background: white;
+    background: var(--color-primary);
     border-radius: 50%;
     cursor: pointer;
-    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.3);
+    box-shadow: var(--w-shadow-sm);
   }
 
   &::-moz-range-thumb {
     width: 12px;
     height: 12px;
-    background: white;
+    background: var(--color-primary);
     border-radius: 50%;
     cursor: pointer;
     border: none;
-    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.3);
+    box-shadow: var(--w-shadow-sm);
+  }
+}
+
+.speed-pill-btn {
+  min-width: 50px;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.18s, color 0.18s;
+
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      border-color: var(--color-primary);
+      color: var(--color-primary);
+    }
   }
 }
 
 /* 播放速度菜单 */
 .speed-menu {
   position: absolute;
-  bottom: 100%;
-  right: 20px;
-  background: rgba(0, 0, 0, 0.9);
-  backdrop-filter: blur(10px);
-  border-radius: 8px;
-  padding: 8px;
-  display: flex;
-  flex-direction: column;
+  bottom: calc(100% + 6px);
+  right: clamp(12px, 2.5vw, 20px);
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  padding: 6px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(52px, 1fr));
   gap: 4px;
   z-index: 100;
-  box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.3);
+  box-shadow: var(--w-shadow-lg);
 }
 
 .speed-option {
-  padding: 8px 16px;
+  padding: 8px 10px;
   background: transparent;
   border: none;
   color: var(--color-text-dim);
-  font-size: 0.875rem;
+  font-family: var(--font-mono);
+  font-size: 0.84rem;
   cursor: pointer;
-  border-radius: 4px;
-  text-align: left;
-  transition: all 0.2s;
+  border-radius: 8px;
+  text-align: center;
+  transition: background 0.15s, color 0.15s;
 
-  &:hover {
-    background: rgba(255, 255, 255, 0.1);
-    color: var(--color-text);
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      background: var(--color-surface);
+      color: var(--color-text);
+    }
   }
 
   &.active {
     background: var(--color-primary);
-    color: white;
+    color: #fff;
   }
 }
 
 /* ===== 容器查询 - 响应式布局 ===== */
-@container player (min-width: 600px) {
+@container player (min-width: 520px) {
+  .volume-control {
+    display: flex;
+  }
+
+  .mode-tab small {
+    display: block;
+  }
+}
+
+@container player (min-width: 680px) {
+  .top-progress-ring {
+    display: none;
+  }
+
   .player-layout {
     display: grid;
-    grid-template-columns: clamp(220px, 30%, 280px) 1fr;
-    grid-template-rows: 1fr;
-    gap: clamp(16px, 2.5vw, 24px);
+    grid-template-columns: clamp(210px, 28%, 250px) 1fr;
+    align-items: stretch;
+    gap: clamp(16px, 2.5vw, 22px);
+    min-height: 0;
   }
 
   .layout-sidebar {
-    grid-row: 1;
-    grid-column: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    padding: 0;
+    background: transparent;
+    border: none;
+    gap: 12px;
+    overflow-y: auto;
   }
 
-  .layout-main {
-    grid-row: 1;
-    grid-column: 2;
+  .album-panel {
+    flex-direction: column;
+    align-items: center;
+    padding: 18px 14px;
+    background: var(--glass-bg);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
+    border: 1px solid var(--glass-border);
+    border-radius: 18px;
+    box-shadow: var(--glass-highlight), var(--glass-shadow);
+    gap: 12px;
+  }
+
+  .album-cover {
+    width: clamp(118px, 15vw, 146px);
+    height: auto;
+    cursor: pointer;
+  }
+
+  .album-meta {
+    align-items: center;
+    text-align: center;
+  }
+
+  .album-version {
+    align-self: center;
+  }
+
+  .progress-panel {
+    flex-direction: column;
+    padding: 16px;
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: 14px;
+    gap: 14px;
+  }
+
+  .study-ring {
+    width: 96px;
+    height: 96px;
+    padding: 7px;
+  }
+
+  .study-ring__inner {
+    strong {
+      font-size: 1.25rem;
+    }
+
+    span {
+      display: block;
+    }
+  }
+
+  .stats-grid {
+    display: flex;
   }
 
   .bottom-bar {
@@ -1871,28 +2716,21 @@ onUnmounted(() => {
 }
 
 @container player (max-width: 560px) {
-  .learning-mode-bar {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+  .self-score-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+  color: var(--color-text-dim);
+}
 
-  .score-strip {
+.score-strip {
     grid-template-columns: 1fr auto;
 
     span {
       grid-column: 1 / -1;
     }
-  }
-}
-
-@container player (min-width: 800px) {
-  .player-layout {
-    grid-template-columns: clamp(240px, 25%, 300px) 1fr;
-  }
-}
-
-@container player (min-width: 1000px) {
-  .player-layout {
-    grid-template-columns: clamp(260px, 22%, 320px) 1fr;
   }
 }
 
@@ -1936,52 +2774,101 @@ onUnmounted(() => {
   }
 }
 
-/* ===== 设置抽屉内容样式 ===== */
+/* ===== 设置抽屉内容样式（统一液态玻璃卡片） ===== */
 .settings-content {
-  padding: 16px 0;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
   color: var(--color-text);
 }
 
 .settings-section {
-  padding: 0 16px;
-  margin-bottom: 24px;
-
-  &:last-child {
-    margin-bottom: 0;
-  }
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-highlight), var(--glass-shadow);
 }
 
 .settings-section-title {
-  font-size: 0.95rem;
+  font-size: 0.9rem;
   font-weight: 600;
-  margin-bottom: 12px;
+  margin-bottom: 10px;
   padding-bottom: 8px;
-  border-bottom: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--glass-border-subtle);
   color: var(--color-text);
+}
+
+.cache-usage-box {
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--glass-bg-subtle);
+  border: 1px solid var(--glass-border-subtle);
+}
+
+.cache-usage-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 8px;
+
+  strong {
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--color-text);
+    font-variant-numeric: tabular-nums;
+  }
+
+  span {
+    font-size: 0.76rem;
+    color: var(--color-text-dim);
+  }
+}
+
+.cache-usage-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--color-border);
+  overflow: hidden;
+
+  span {
+    display: block;
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, var(--color-primary), var(--color-accent));
+    transition: width 0.25s ease;
+  }
 }
 
 .settings-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 0;
-  font-size: 0.9rem;
+  gap: 12px;
+  padding: 9px 0;
+  font-size: 0.88rem;
   color: var(--color-text-dim);
 
+  &:not(:last-child) {
+    border-bottom: 1px solid var(--glass-border-subtle);
+  }
+
   input[type="checkbox"] {
-    width: 16px;
-    height: 16px;
+    width: 17px;
+    height: 17px;
     cursor: pointer;
     accent-color: var(--color-primary);
   }
 
   select {
-    padding: 6px 12px;
-    border: 1px solid var(--color-border);
-    border-radius: 8px;
-    background: var(--color-surface);
+    padding: 6px 10px;
+    border: 1px solid var(--glass-border);
+    border-radius: 10px;
+    background: var(--glass-bg-strong);
     color: var(--color-text);
-    font-size: 0.85rem;
+    font-size: 0.84rem;
     cursor: pointer;
 
     &:focus {
@@ -1996,24 +2883,34 @@ onUnmounted(() => {
 }
 
 .settings-value {
-  font-weight: 500;
+  font-weight: 600;
   color: var(--color-text);
+  font-variant-numeric: tabular-nums;
 }
 
 .settings-content .clear-cache-btn {
   width: 100%;
-  margin-top: 16px;
-  padding: 10px 16px;
-  background: color-mix(in srgb, var(--w-color-danger) 15%, transparent);
-  border: 1px solid color-mix(in srgb, var(--w-color-danger) 30%, transparent);
-  border-radius: 8px;
+  min-height: 40px;
+  margin-top: 12px;
+  padding: 0 16px;
+  background: color-mix(in srgb, var(--w-color-danger) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--w-color-danger) 28%, transparent);
+  border-radius: 12px;
   color: var(--w-color-danger);
-  font-size: 0.9rem;
+  font-size: 0.88rem;
+  font-weight: 600;
   cursor: pointer;
-  transition: background 0.2s;
+  transition: background 0.2s, opacity 0.2s;
 
-  &:hover {
-    background: color-mix(in srgb, var(--w-color-danger) 25%, transparent);
+  @media (hover: hover) and (pointer: fine) {
+    &:hover:not(:disabled) {
+      background: color-mix(in srgb, var(--w-color-danger) 22%, transparent);
+    }
+  }
+
+  &:disabled {
+    opacity: 0.6;
+    cursor: wait;
   }
 }
 

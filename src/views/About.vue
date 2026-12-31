@@ -47,7 +47,8 @@
   --terminal-surface: light-dark(#fff, #000);
 
   margin: 0 auto;
-  max-width: clamp(500px, 50vw, 900px);
+  width: 100%;
+  max-width: min(100%, 720px);
   background: var(--terminal-bg-card);
   border: 1px solid var(--color-border);
   overflow: hidden;
@@ -97,6 +98,7 @@
     .terminal-line {
       display: flex;
       gap: 0.5rem;
+      overflow-wrap: anywhere;
 
       .t-prompt {
         color: var(--color-green);

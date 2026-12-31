@@ -14,3 +14,5 @@ export interface AudioState {
   currentTime: number // 当前播放时间（秒）
   duration: number // 总时长（秒）
 }
+
+export * from './vocab'

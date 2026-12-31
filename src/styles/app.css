@@ -22,6 +22,18 @@
   --color-border-muted: light-dark(#999, #6b6b6b);
   --color-disabled: light-dark(#ddd, #333333);
 
+  /* Unified Liquid Glass System */
+  --glass-bg: light-dark(rgba(255, 255, 255, 0.56), rgba(26, 26, 32, 0.52));
+  --glass-bg-strong: light-dark(rgba(255, 255, 255, 0.74), rgba(20, 20, 26, 0.7));
+  --glass-bg-subtle: light-dark(rgba(255, 255, 255, 0.34), rgba(255, 255, 255, 0.05));
+  --glass-border: light-dark(rgba(255, 255, 255, 0.78), rgba(255, 255, 255, 0.14));
+  --glass-border-subtle: light-dark(rgba(15, 23, 42, 0.07), rgba(255, 255, 255, 0.08));
+  --glass-highlight: inset 0 1px 0 light-dark(rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0.14));
+  --glass-shadow: 0 8px 28px light-dark(rgba(15, 23, 42, 0.07), rgba(0, 0, 0, 0.38));
+  --glass-shadow-lg: 0 18px 48px light-dark(rgba(15, 23, 42, 0.12), rgba(0, 0, 0, 0.52));
+  --glass-blur: blur(22px) saturate(180%);
+  --glass-blur-heavy: blur(30px) saturate(190%);
+
   --font-display: 'Space Grotesk', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', 'Fira Code', monospace;
   --font-sans: system-ui, 'Segoe UI', Roboto, sans-serif;
@@ -45,22 +57,78 @@
     background-color: var(--color-bg);
   }
 
+  /* 滚动条默认隐藏，滚动时通过 .is-scrolling 显示 */
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+
   &::-webkit-scrollbar {
     width: 6px;
+    height: 6px;
   }
 
   &::-webkit-scrollbar-track {
-    background: var(--bg-secondary);
-    border-radius: 3px;
+    background: transparent;
   }
 
   &::-webkit-scrollbar-thumb {
-    background: var(--border-color);
-    border-radius: 3px;
+    background: transparent;
+    border-radius: 999px;
+    transition: background-color 0.28s ease;
+  }
+}
 
-    &:hover {
-      background: var(--text-light);
-    }
+* {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 999px;
+  transition: background-color 0.28s ease;
+}
+
+.is-scrolling {
+  scrollbar-color: color-mix(in srgb, var(--color-text-dim) 45%, transparent) transparent;
+}
+
+.is-scrolling::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--color-text-dim) 42%, transparent);
+}
+
+.is-scrolling::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--color-primary) 65%, transparent);
+}
+
+body {
+  overflow-x: clip;
+  background-color: var(--color-surface);
+  background-image:
+    radial-gradient(at 12% 8%, color-mix(in srgb, var(--color-primary) 16%, transparent) 0px, transparent 48%),
+    radial-gradient(at 88% 12%, color-mix(in srgb, #38bdf8 14%, transparent) 0px, transparent 44%),
+    radial-gradient(at 52% 96%, color-mix(in srgb, var(--color-secondary) 13%, transparent) 0px, transparent 50%);
+  background-attachment: fixed;
+  color: var(--color-text);
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 
@@ -111,6 +179,7 @@ button:active:not(:disabled) {
     outline-width 0.2s,
     transform 0.2s;
 
+  color: var(--color-text);
   color: contrast-color(var(--btn-color));
   background-color: var(--btn-color);
   border-color: var(--btn-color);
@@ -130,10 +199,14 @@ button:active:not(:disabled) {
 
   &.btn-primary {
     --btn-color: var(--w-color-primary);
+    color: #fff;
+    color: contrast-color(var(--btn-color));
   }
 
   &.btn-secondary {
     --btn-color: var(--w-color-secondary);
+    color: #fff;
+    color: contrast-color(var(--btn-color));
   }
 }
 

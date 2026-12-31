@@ -46,10 +46,12 @@ const description = computed(() => {
 
 <style scoped>
 .page-hero {
-  padding-block: 1rem;
+  padding-block: clamp(0.6rem, 2vw, 1rem);
+  margin-bottom: clamp(0.75rem, 2.5vw, 1.5rem);
   position: sticky;
-  top: clamp(56px, 15vw, 65px);
+  top: calc(clamp(3.5rem, 10vw, 4rem) + env(safe-area-inset-top, 0px));
   z-index: 100;
+  background: color-mix(in srgb, var(--color-bg) 85%, transparent);
   backdrop-filter: blur(10px);
 }
 </style>
